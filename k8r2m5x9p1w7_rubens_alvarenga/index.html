@@ -2890,17 +2890,17 @@
             const LOCAL_JSON = {
                 faturados: ['faturados_fabio.json','faturados_matheus.json','faturados_lorena.json','faturados_cesar.json','faturados_juliana.json','faturados_valeria.json','faturados_luan.json'],
                 // Pedidos/aprovações sempre priorizam a planilha Pedidos via OpenSheet.
-                pedidos: null,
+                pedidos: 'aprovados.json',
                 metas: 'meta_faturamento.json', banners: 'banners.json', postagens: 'postagens.json',
                 metasGlobais: 'metas.json', cadastro: 'cadastro.json',
                 campanhas_especiais: 'campanhas_especiais.json',
                 metasConsolidada: 'meta_faturamento_consolidado_meses.json',
-                dolar: null, apresentacao: null
+                dolar: 'dolar.json', apresentacao: 'apresentacao.json'
             };
             const DATA_KEYS = ['faturados','metas','pedidos','banners','postagens','dolar','metasGlobais','cadastro','campanhas_especiais','apresentacao','metasConsolidada'];
             // Campanhas especiais e o quadro Metas Vendedores usam os JSONs publicados em /dados.
-            const LOCAL_ONLY_KEYS = new Set(['faturados','campanhas_especiais','metasConsolidada']); // faturados: JSONs do robô em /dados são a fonte oficial; OpenSheet defasado não sobrescreve
-            const CLOUD_KEYS = DATA_KEYS.filter(key => !LOCAL_ONLY_KEYS.has(key));
+            const LOCAL_ONLY_KEYS = new Set(DATA_KEYS); // pre-banco JSON: /dados e a fonte oficial; OpenSheet so fallback do que faltar
+            let CLOUD_KEYS = []; // preenchido apos a etapa local: so o que faltar
             const DATA_LABELS = {faturados:'faturamento',metas:'metas dos vendedores',pedidos:'pedidos/aprovações',banners:'banners',postagens:'alertas e notificações',dolar:'cotação do dólar',metasGlobais:'metas globais',cadastro:'cadastros',campanhas_especiais:'campanhas',apresentacao:'apresentações',metasConsolidada:'metas consolidadas'};
             const dataReady = new Set();
             let syncPending = 0, syncErrors = 0, localReady = false, syncHideTimer = null;
@@ -3015,7 +3015,7 @@
                   ? `Servidor local: ${dataReady.size} fonte(s) JSON carregada(s). Agora consultando a nuvem para os dados atualizáveis…`
                   : 'Servidor local: nenhum JSON disponível. Consultando a nuvem para liberar o painel.',
                   'loading',localReady?'local':'cloud');
-                syncPending=CLOUD_KEYS.length; syncErrors=0;
+                CLOUD_KEYS=DATA_KEYS.filter(key=>!dataReady.has(key)); syncPending=CLOUD_KEYS.length; syncErrors=0;
                 cloudIndicatorsActive = syncPending > 0;
                 initCloudCardIndicators();
                 // Os cards são reconstruídos durante a renderização progressiva; observa novos cards para que também mostrem o estado da consulta.

@@ -555,17 +555,16 @@
             async function fetchData() {
                 showLoading();
                 try {
-                    // 1. Base histórica
-                    const faturados = await fetchJsonWithStatus(BASES.faturados, 'faturados', 8);
-
-                    // 2. Metas padrão
-                    const metas = await fetchJsonWithStatus(BASES.metas, 'metas padrão', 35);
-
-                    // 3. Meta mensal do passivo de trincas
-                    const metasPassivoTrincas = await fetchJsonWithStatus(BASES.metaPassivoTrincas, 'metas do passivo de trincas', 50);
-
-                    // 4. Consolidado: fonte de autoridade
-                    const consolidado = await fetchJsonWithStatus(BASES.consolidado, 'metas consolidadas', 68);
+                    // Pre-banco JSON local em paralelo; OpenSheet so fallback.
+                    const DADOS=new URL('../dados/',window.location.href).href;
+                    const local=async(nome,fallback,label,prog)=>{try{const d=await fetchJsonWithStatus(DADOS+nome,label,prog);if(d.length)return d;throw new Error('vazio');}catch(_){return fetchJsonWithStatus(fallback,label+' (nuvem)',prog);}};
+                    const [fatPartes,metas,metasPassivoTrincas,consolidado]=await Promise.all([
+                      Promise.all(['fabio','matheus','lorena','cesar','juliana','valeria','luan'].map(v=>fetchJsonWithStatus(DADOS+'faturados_'+v+'.json','faturados '+v,8).catch(()=>[]))),
+                      local('meta_faturamento.json',BASES.metas,'metas padrão',35),
+                      local('metas.json',BASES.metaPassivoTrincas,'metas do passivo de trincas',50),
+                      local('meta_faturamento_consolidado_meses.json',BASES.consolidado,'metas consolidadas',68)
+                    ]);
+                    const faturados=fatPartes.flat();
 
                     if (!consolidado.length) {
                         throw new Error('O consolidado retornou zero participantes. A página foi bloqueada para evitar listar vendedores incorretamente.');
