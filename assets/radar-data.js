@@ -5,7 +5,7 @@
   let manifestPromise=null;
   function baseDados(){return new URL('../dados/',document.currentScript?document.currentScript.src:location.href).href;}
   async function manifest(){
-    if(!manifestPromise) manifestPromise=fetch(baseDados()+'_manifest_portal.json',{cache:'no-store'})
+    if(!manifestPromise) manifestPromise=fetch(baseDados()+'manifest_portal.json',{cache:'no-store'})
       .then(r=>{if(!r.ok)throw new Error('manifest HTTP '+r.status);return r.json();});
     return manifestPromise;
   }

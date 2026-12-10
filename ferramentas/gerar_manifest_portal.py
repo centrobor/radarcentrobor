@@ -2,11 +2,11 @@
 """Gera o pre-banco JSON do portal antigo apos extracao validada.
 
 Uso (robo, somente apos relatorios extraidos/enviados com sucesso):
-  python3 ferramentas/gerar_manifest_portal.py [--dados dados]
+  python3 ferramentas/gerarmanifest_portal.py [--dados dados]
 
 Saidas deterministicas (sem timestamp, para nao gerar commit vazio):
   dados/faturados_resumo.json   agregados mes x vendedor (contagem/total)
-  dados/_manifest_portal.json   versao + sha256/registros/bytes por dataset
+  dados/manifest_portal.json   versao + sha256/registros/bytes por dataset
 
 Nao busca rede, nao toca OpenSheet/Dzyon/e-mail. Falha sem gravar parcial:
 escreve em temporario e promove com os.replace.
@@ -27,6 +27,7 @@ def main():
     if not dados.is_dir(): sys.exit(f'pasta nao encontrada: {dados}')
     resumo={}
     for f in sorted(dados.glob('faturados_*.json')):
+        if f.name=='faturados_resumo.json': continue
         rows=json.loads(f.read_text(encoding='utf-8'))
         if not isinstance(rows,list): sys.exit(f'{f}: nao e lista')
         for r in rows:
@@ -51,7 +52,7 @@ def main():
     versao=hashlib.sha256(json.dumps(datasets,sort_keys=True).encode()).hexdigest()[:16]
     manifest={'versao':versao,'datasets':datasets,
               'regra':'JSON local e a fonte oficial; OpenSheet so como fallback se o JSON faltar/falhar.'}
-    saidas['_manifest_portal.json']=json.dumps(manifest,ensure_ascii=False,sort_keys=True,indent=1)+'\n'
+    saidas['manifest_portal.json']=json.dumps(manifest,ensure_ascii=False,sort_keys=True,indent=1)+'\n'
     for nome,texto in saidas.items():
         tmp=dados/(nome+'.tmp'); tmp.write_text(texto,encoding='utf-8'); os.replace(tmp,dados/nome)
     print(f"versao={versao} datasets={len(datasets)} meses_resumo={len(resumo)}")

@@ -15,9 +15,9 @@ sem depender parte de JSON e parte de OpenSheet, até o Radar 2/BD assumir.
 ## Desenho
 1. Robô extrai relatórios Dzyon e só após sucesso gera os JSONs gerais
    (OpenSheet->JSON já existe: opensheet.py, fora dos 4 relatórios Dzyon).
-2. `python3 ferramentas/gerar_manifest_portal.py` gera, deterministicamente:
+2. `python3 ferramentas/gerarmanifest_portal.py` gera, deterministicamente:
    - `dados/faturados_resumo.json` (agregados mês x vendedor);
-   - `dados/_manifest_portal.json` (versão + sha256/registros/bytes).
+   - `dados/manifest_portal.json` (versão + sha256/registros/bytes).
 3. Páginas leem JSON local como fonte oficial; OpenSheet só fallback se o
    JSON faltar/falhar. Loader compartilhado: `assets/radar-data.js`
    (manifest sem cache + arquivo `?v=sha256`, cacheável).
