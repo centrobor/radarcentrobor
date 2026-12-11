@@ -2610,7 +2610,7 @@
                 postagens_recep: `https://opensheet.elk.sh/${SHEET_ID}/postagens_recep`,
                 comemorar: `https://opensheet.elk.sh/${SHEET_ID}/comemorar`,
                 cotacoes: `https://opensheet.elk.sh/${SHEET_ID}/cotacoes`,
-                metaConsolidada: `https://opensheet.elk.sh/${SHEET_ID}/meta_faturamento_consolidado_meses`
+                metasConsolidada: `https://opensheet.elk.sh/${SHEET_ID}/meta_faturamento_consolidado_meses`
             };
             const VENDEDORES_MAP = {
                 "33": "Fábio Prado",
@@ -2890,7 +2890,8 @@
             const LOCAL_JSON = {
                 faturados: ['faturados_fabio.json','faturados_matheus.json','faturados_lorena.json','faturados_cesar.json','faturados_juliana.json','faturados_valeria.json','faturados_luan.json'],
                 // Pedidos/aprovações sempre priorizam a planilha Pedidos via OpenSheet.
-                pedidos: 'aprovados.json',
+                // (O JSON local aprovados.json é o relatório Dzyon por item — sem Número/Situação/Recebimento —
+                //  por isso NÃO serve de fallback aqui; sem ele, 'pedidos' sempre vem da nuvem com o schema certo.)
                 metas: 'meta_faturamento.json', banners: 'banners.json', postagens: 'postagens.json',
                 metasGlobais: 'metas.json', cadastro: 'cadastro.json',
                 campanhas_especiais: 'campanhas_especiais.json',
@@ -3025,7 +3026,14 @@
                     if(watch)window.__radarCloudCardObserver.observe(watch,{childList:true,subtree:true});
                 }
                 CLOUD_KEYS.forEach(key=>{if(BASES[key])refreshCloudKey(key);else{syncErrors++;syncPending--;}});
-                if(syncPending===0){setHybridStatus('Nuvem: nenhuma fonte pôde ser consultada.', 'error','cloud');finishCloudCardIndicators('error');}
+                if(syncPending===0){
+                    if(CLOUD_KEYS.length===0){
+                        // Tudo veio do local; não há nada para consultar na nuvem — não é erro.
+                        setHybridStatus('Dados locais carregados.', 'done','local');finishCloudCardIndicators('done');
+                    } else {
+                        setHybridStatus('Nuvem: nenhuma fonte pôde ser consultada.', 'error','cloud');finishCloudCardIndicators('error');
+                    }
+                }
             }
 
             function atualizarCotacaoDolar() {
