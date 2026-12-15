@@ -10,7 +10,11 @@
    nome/meta/faturado já estão nesses JSONs públicos e na página de metas.
    Regras: Fabiano só com as duas metas especiais juntas; Eduardo/Dimas
    seguem a meta geral do time (linhas 10/12 do consolidado), sem slide
-   individual duplicado. */
+   individual duplicado.
+   Edu 15/12/2026: sem modal de celebração subindo por cima (o banner
+   sumia atrás dele) — modal nativo suprimido em todas as páginas,
+   confetes uma vez ao iniciar a página e só o banner rolando com os
+   outros no carrossel. */
 (function () {
   'use strict';
 
@@ -241,6 +245,16 @@
   };
 
   var CSS = [
+    /* Modal de celebração nativo removido (Edu 15/12/2026): nada sobe
+       por cima da página; ficam confetes + banner no carrossel. */
+    '#celebracao-modal{display:none!important}',
+    /* Modais do portal antigo no padrao novo (Edu 15/12/2026): fundidos
+       ao fundo, branco esmaecido translucido, sem shadow pesado.
+       So visual: abertura/fechamento/funcionalidades intactos. */
+    '.modal{background:rgba(248,250,252,.72)!important;backdrop-filter:blur(10px) saturate(1.08)!important;-webkit-backdrop-filter:blur(10px) saturate(1.08)!important}',
+    '.modal .modal-content{box-shadow:0 12px 40px rgba(15,35,60,.10),0 2px 10px rgba(15,35,60,.06)!important;border:1px solid rgba(226,232,240,.92)}',
+    '#awards-standalone-modal{background:rgba(248,250,252,.72)!important;backdrop-filter:blur(10px) saturate(1.08)!important;-webkit-backdrop-filter:blur(10px) saturate(1.08)!important}',
+    '#awards-standalone-modal .awards-modal-content{box-shadow:0 12px 40px rgba(15,35,60,.10),0 2px 10px rgba(15,35,60,.06)!important}',
     /* Slide dentro do carrossel existente (igual ao Radar 2): mesma
        largura/altura dos banners de imagem, sem caixa separada. */
     '.rc-conquista{position:relative;flex:0 0 100%;width:100%;min-width:100%;min-height:380px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;overflow:hidden;isolation:isolate;color:#fff;cursor:default;font-family:Inter,system-ui,-apple-system,sans-serif;',
@@ -363,7 +377,89 @@
      página re-renderizar o carrossel (refresh dos banners), o observer
      reinsere os slides sem duplicar. */
   var estado = { slides: null, efetivos: [], idx: 0, injetado: false, timer: null,
-    observando: false, injetando: false, carregadoEm: Date.now() };
+    observando: false, injetando: false, carregadoEm: Date.now(),
+    confeteDisparado: false, jaInjetou: false, modalObservado: false };
+
+  function garantirEstilo() {
+    if (typeof document === 'undefined' || !document.head) return;
+    if (document.querySelector('style[data-rc-conquista]')) return;
+    var style = document.createElement('style');
+    style.setAttribute('data-rc-conquista', '');
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+
+  /* Modal de celebracao nativo fora: o CSS ja esconde, e o observer
+     tira o .active se a pagina tentar abrir (sem quebrar o fluxo dela:
+     marcar celebrada/confetes nativos seguem acontecendo). */
+  function suprimirModalCelebracao() {
+    garantirEstilo();
+    if (typeof document === 'undefined') return;
+    var modal = document.getElementById('celebracao-modal');
+    if (!modal) return;
+    modal.classList.remove('active');
+    modal.setAttribute('aria-hidden', 'true');
+    if (estado.modalObservado || typeof MutationObserver === 'undefined') return;
+    estado.modalObservado = true;
+    new MutationObserver(function () {
+      if (modal.classList.contains('active')) {
+        modal.classList.remove('active');
+        modal.setAttribute('aria-hidden', 'true');
+      }
+    }).observe(modal, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  function deveDispararConfete(slides) {
+    return (slides || []).some(function (s) { return s && !s.respeitoso; });
+  }
+
+  /* Confetes uma vez ao iniciar a pagina (Edu 15/12/2026). O burst
+     nativo da pagina (dispararConfetes do modal) e o daqui nao dobram:
+     a janela de dedupe deixa passar as chamadas dos primeiros 700ms
+     e bloqueia uma segunda celebracao nos 5s seguintes. */
+  var confeteOriginal = null, confeteJanelaInicio = 0;
+  function instalarDedupeConfete() {
+    if (typeof window === 'undefined' ||
+        typeof window.confetti !== 'function' ||
+        window.confetti.__rcDedupe) return;
+    confeteOriginal = window.confetti;
+    var wrapper = function () {
+      var agora = Date.now();
+      if (!confeteJanelaInicio || agora - confeteJanelaInicio > 5000) {
+        confeteJanelaInicio = agora;
+      }
+      if (agora - confeteJanelaInicio > 700) return;
+      return confeteOriginal.apply(this, arguments);
+    };
+    wrapper.__rcDedupe = true;
+    try { window.confetti = wrapper; } catch (e) { /* sem dedupe */ }
+  }
+  function dispararConfetesInicio(slides, tentativa) {
+    if (estado.confeteDisparado || !deveDispararConfete(slides)) return;
+    if (typeof window !== 'undefined' && window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    instalarDedupeConfete();
+    if (typeof window === 'undefined' ||
+        typeof window.confetti !== 'function') {
+      if ((tentativa || 0) < 5) {
+        setTimeout(function () {
+          dispararConfetesInicio(slides, (tentativa || 0) + 1);
+        }, 300);
+      }
+      return;
+    }
+    estado.confeteDisparado = true;
+    window.confetti({ particleCount: 150, spread: 70,
+      origin: { y: 0.6 }, zIndex: 10000 });
+    setTimeout(function () {
+      window.confetti({ particleCount: 100, angle: 60, spread: 55,
+        origin: { x: 0 }, zIndex: 10000 });
+    }, 200);
+    setTimeout(function () {
+      window.confetti({ particleCount: 100, angle: 120, spread: 55,
+        origin: { x: 1 }, zIndex: 10000 });
+    }, 400);
+  }
 
   function containerCarrossel() {
     return document.getElementById('carousel-container');
@@ -435,6 +531,7 @@
       observar();
       return false;
     }
+    var reinjecao = estado.jaInjetou;
     estado.injetando = true;
     try {
       var ind = indicadoresCarrossel();
@@ -464,6 +561,10 @@
       estado.injetando = false;
     }
     estado.injetado = true;
+    estado.jaInjetou = true;
+    /* Re-render do carrossel logo no carregamento (ex.: refresh dos
+       banners/dados) nao faz o banner sumir da frente. */
+    if (reinjecao && Date.now() - estado.carregadoEm < 15000) estado.idx = 0;
     aplicar();
     reiniciarAutoplay();
     observar();
@@ -505,12 +606,8 @@
     if (!slides.length) return;
     var c = containerCarrossel();
     if (!c) return; // sem carrossel na página: não cria caixa separada
-    if (!document.querySelector('style[data-rc-conquista]')) {
-      var style = document.createElement('style');
-      style.setAttribute('data-rc-conquista', '');
-      style.textContent = CSS;
-      document.head.appendChild(style);
-    }
+    garantirEstilo();
+    suprimirModalCelebracao();
     // Chegou logo no carregamento: conquista abre o carrossel. Chegou
     // depois (usuário já navegando): mantém o banner que ele está vendo.
     var idxAtual = 0;
@@ -518,6 +615,7 @@
     estado.slides = slides;
     estado.idx = (Date.now() - estado.carregadoEm < 2500)
       ? 0 : idxAtual + slides.length;
+    dispararConfetesInicio(slides);
     injetar();
   }
 
@@ -546,6 +644,14 @@
     }, true);
   }
   garantirPatchUpdate();
+  instalarDedupeConfete();
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', suprimirModalCelebracao);
+    } else {
+      suprimirModalCelebracao();
+    }
+  }
 
 
   function baseDados() {
@@ -582,7 +688,8 @@
       conquistasDeCampanhas: conquistasDeCampanhas,
       comemoracoesDeData: comemoracoesDeData,
       contextoDaPagina: contextoDaPagina, filtrarSlides: filtrarSlides,
-      filtrarDuplicadosNativos: filtrarDuplicadosNativos };
+      filtrarDuplicadosNativos: filtrarDuplicadosNativos,
+      deveDispararConfete: deveDispararConfete };
   } else if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', iniciar);
   } else {
