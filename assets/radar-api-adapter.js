@@ -23,6 +23,14 @@
  *   Faturamento (sem dataset conhecido): fallback direto, sem tentar API.
  * - catalogo_*.json e config_catalogo.json são mapeados para a API
  *   (se o backend responder 403 para o papel, cai para o JSON original).
+ * Perf (v3): sessão legada via Bearer (cookie cross-site de terceiro
+ * pode ser bloqueado; login guarda legacy_token, chamadas mandam
+ * Authorization); ranking da equipe vem agregado de
+ * /api/compat/ranking.json (1 linha sintética/vendedor p/ KPI, sem
+ * baixar faturados de todos); dataset gigante em página de vendedor
+ * NUNCA cai no fallback JSON (~92 MB travava >60s) — retorna [] com
+ * aviso visível de sessão/API; watchdog esconde loading preso;
+ * tabelas com content-visibility (virtualização de render).
  * - Perf (v2), só em páginas /vendedores/: faturados pede
  *   ?desde=YYYY-MM (13 meses atrás; cobre ano atual, semestre e Farol de
  *   1 ano da página) e ?campos= enxutos (só os usados pela página);
@@ -54,6 +62,61 @@
   var BREAKER_MS = 60000;
 
   var originalFetch = window.fetch.bind(window);
+  var TOKEN_KEY = 'radar_api_legacy_token';
+  function storedToken() {
+    try {
+      var raw = window.localStorage && window.localStorage.getItem(TOKEN_KEY);
+      if (!raw) return null;
+      var data = JSON.parse(raw);
+      if (!data || !data.token || (data.exp && data.exp < Date.now())) return null;
+      return data.token;
+    } catch (_) { return null; }
+  }
+  function saveToken(token, exp) {
+    try {
+      if (window.localStorage && token) {
+        window.localStorage.setItem(TOKEN_KEY,
+          JSON.stringify({ token: token, exp: exp || (Date.now() + 8 * 3600000) }));
+      }
+    } catch (_) {}
+  }
+  function clearToken() {
+    try { if (window.localStorage) window.localStorage.removeItem(TOKEN_KEY); } catch (_) {}
+  }
+  function authHeaders(extra) {
+    var headers = {};
+    for (var k in (extra || {})) headers[k] = extra[k];
+    var token = storedToken();
+    if (token) headers.Authorization = 'Bearer ' + token;
+    return headers;
+  }
+  var GIANT_DATASETS = { faturados: 1, carteiraclientes: 1, cotacoes: 1,
+    aprovados: 1, aprovadosfaturados: 1 };
+  var avisoMostrado = false;
+  function mostrarAviso(mensagem) {
+    if (avisoMostrado) return;
+    avisoMostrado = true;
+    try {
+      if (!document.body || !document.createElement) return;
+      var el = document.createElement('div');
+      el.id = 'radar-api-aviso';
+      el.setAttribute('role', 'alert');
+      el.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:99999;' +
+        'background:#fff7e6;color:#5b4300;border:1px solid #e6c87a;border-radius:14px;' +
+        'padding:12px 16px;font:600 14px system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.18)';
+      var base = window.location.pathname.indexOf('/vendedores/') !== -1 ? '../../' : '';
+      el.innerHTML = mensagem + ' <a href="' + base + 'index.html" ' +
+        'style="color:#1e3a5f;text-decoration:underline">Entrar novamente</a> ' +
+        '<button type="button" aria-label="Fechar aviso" ' +
+        'style="float:right;border:0;background:none;font-size:18px;cursor:pointer">×</button>';
+      el.querySelector('button').addEventListener('click', function () { el.remove(); });
+      document.body.appendChild(el);
+    } catch (_) {}
+  }
+  function avisoSessao() {
+    mostrarAviso('Sessão do banco não confirmada — dados pesados não foram ' +
+      'baixados para a página não travar.');
+  }
 
   var SELLER_FILES = {
     faturados_fabio: '33',
@@ -248,9 +311,9 @@
     if (sessionPromise) return sessionPromise;
     sessionPromise = fetchWithTimeout(API_BASE + '/api/me', {
       method: 'GET', credentials: 'include', cache: 'no-store',
-      headers: { Accept: 'application/json' }
+      headers: authHeaders({ Accept: 'application/json' })
     }).then(function (resp) {
-      if (resp.status === 401) { breakerUntil = now() + BREAKER_MS; return null; }
+      if (resp.status === 401) { breakerUntil = now() + BREAKER_MS; clearToken(); return null; }
       if (!resp.ok) return null;
       return resp.json().then(function (data) {
         var user = (data && data.user) || data || {};
@@ -285,11 +348,11 @@
       method: 'GET',
       credentials: 'include',
       cache: 'default', // aproveita ETag/Cache-Control curto do backend
-      headers: { Accept: 'application/json' }
+      headers: authHeaders({ Accept: 'application/json' })
     }).then(function (resp) {
       if (!resp.ok) {
         responseCache.delete(mapped.apiUrl);
-        if (resp.status === 401) breakerUntil = now() + BREAKER_MS;
+        if (resp.status === 401) { breakerUntil = now() + BREAKER_MS; clearToken(); }
         else datasetFailure.set(mapped.dataset, now() + BREAKER_MS);
         var err = new Error('radar-api-adapter: API ' + resp.status);
         err.status = resp.status;
@@ -309,6 +372,55 @@
     return promise.then(function (resp) { return resp.clone(); });
   }
 
+  var rankingPromise = null;
+  function fetchRanking() {
+    if (rankingPromise) return rankingPromise;
+    rankingPromise = fetchWithTimeout(API_BASE + '/api/compat/ranking.json', {
+      method: 'GET', credentials: 'include', cache: 'default',
+      headers: authHeaders({ Accept: 'application/json' })
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error('ranking ' + resp.status);
+      return resp.json();
+    }).then(function (rows) {
+      window.RadarRanking = Array.isArray(rows) ? rows : [];
+      return window.RadarRanking;
+    }).catch(function () {
+      rankingPromise = null;
+      return [];
+    });
+    return rankingPromise;
+  }
+  function rankingRowResponse(sellerCode) {
+    return fetchRanking().then(function (rows) {
+      var row = null;
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i].seller_code).replace(/^0+(?=\d)/, '') === sellerCode) row = rows[i];
+      }
+      if (!row || !(Number(row.faturado) > 0)) return emptyArrayResponse();
+      var mes = String(row.mes || '');
+      var data = /^\d{4}-\d{2}$/.test(mes)
+        ? '01/' + mes.slice(5, 7) + '/' + mes.slice(0, 4)
+        : '01/' + String(new Date().getMonth() + 1).padStart(2, '0') +
+          '/' + new Date().getFullYear();
+      var sintetico = [{
+        Data: data,
+        'Nome Chave': 'Ranking agregado',
+        Empresa: 'Ranking agregado',
+        Cliente: 'Ranking agregado',
+        'Valor Mercadoria': Number(row.faturado),
+        'Total Bruto': Number(row.faturado),
+        'Valor Total': Number(row.faturado),
+        'Cod. Vendedor': sellerCode,
+        Vendedor: row.vendedor || sellerCode
+      }];
+      return new Response(JSON.stringify(sintetico), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json',
+          'X-Radar-Adapter': 'ranking-agregado' }
+      });
+    });
+  }
+
   window.fetch = function (input, init) {
     var urlString = typeof input === 'string' ? input
       : (input && input.url) || String(input);
@@ -318,18 +430,24 @@
 
     var mapped = mapUrl(urlString);
     if (!mapped) return originalFetch(input, init);
-    if (breakerUntil > now()) return originalFetch(input, init);
+    // Dataset gigante em página de vendedor: fallback JSON é o que
+    // travava (>60s, ~92 MB). Sem API, [] + aviso — nunca o JSON.
+    var gigante = isVendedorPage() && GIANT_DATASETS[mapped.dataset];
+    var fallback = function () {
+      if (gigante) { avisoSessao(); return Promise.resolve(emptyArrayResponse()); }
+      return originalFetch(input, init);
+    };
+    if (breakerUntil > now()) return fallback();
     var failedUntil = datasetFailure.get(mapped.dataset);
-    if (failedUntil && failedUntil > now()) return originalFetch(input, init);
-
-    var fallback = function () { return originalFetch(input, init); };
+    if (failedUntil && failedUntil > now()) return fallback();
 
     if (mapped.sellerCode) {
       return probeSession().then(function (session) {
         if (session && !session.broad && session.sellerCode &&
             session.sellerCode !== mapped.sellerCode) {
-          // Vendedor pedindo faturados de outro: nada baixa, KPI não multiplica.
-          return emptyArrayResponse();
+          // Outro vendedor: ranking agregado vira 1 linha sintética do
+          // mês (KPI/ranking certos, bytes mínimos, sem detalhe).
+          return rankingRowResponse(mapped.sellerCode);
         }
         if (breakerUntil > now()) return fallback();
         return apiFetch(mapped).catch(fallback);
@@ -373,6 +491,14 @@
         keepalive: true, // sobrevive ao redirect do login antigo
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier: String(resolved), password: password })
+      }).then(function (resp) {
+        if (!resp.ok) return null;
+        return resp.json().then(function (data) {
+          if (data && data.legacy_token) {
+            saveToken(data.legacy_token, data.legacy_token_expires_at);
+          }
+          return data;
+        }).catch(function () { return null; });
       });
     }).catch(function () { /* silencioso por design */ });
   }
@@ -392,14 +518,49 @@
     });
   }
 
+  function instalarGuardas() {
+    try {
+      // Virtualização de render: linhas fora da tela não custam layout.
+      if (document.head && document.createElement) {
+        var style = document.createElement('style');
+        style.textContent = 'tbody tr{content-visibility:auto;' +
+          'contain-intrinsic-size:auto 42px}' +
+          '.carousel-slide{content-visibility:auto}';
+        document.head.appendChild(style);
+      }
+      // Watchdog: indicador Carregando preso >18s some com aviso.
+      var inicio = Date.now();
+      var timer = setInterval(function () {
+        var overlay = document.getElementById &&
+          document.getElementById('loading-overlay');
+        var visivel = overlay && !overlay.classList.contains('hidden') &&
+          overlay.style.display !== 'none';
+        if (!visivel) { clearInterval(timer); return; }
+        if (Date.now() - inicio > 18000) {
+          overlay.classList.add('hidden');
+          mostrarAviso('O carregamento demorou demais e foi interrompido ' +
+            'para não travar a página.');
+          clearInterval(timer);
+        }
+      }, 1000);
+      ['logout-btn', 'menu-logout'].forEach(function (id) {
+        var btn = document.getElementById && document.getElementById(id);
+        if (btn && btn.addEventListener) {
+          btn.addEventListener('click', clearToken, true);
+        }
+      });
+    } catch (_) {}
+  }
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', attachLogin);
+    document.addEventListener('DOMContentLoaded', function () {
+      attachLogin(); instalarGuardas();
+    });
   } else {
-    attachLogin();
+    attachLogin(); instalarGuardas();
   }
 
   // Exposto só para teste/diagnóstico (sem dados).
-  window.RadarApiAdapter = { version: 2, mapUrl: mapUrl, apiBase: API_BASE,
+  window.RadarApiAdapter = { version: 3, mapUrl: mapUrl, apiBase: API_BASE,
     timeoutMs: TIMEOUT_MS, cacheTtlMs: CACHE_TTL_MS,
     desde13Meses: desde13Meses, vendedorCampos: VENDEDOR_CAMPOS };
 })();
