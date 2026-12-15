@@ -23,6 +23,8 @@
  *   Faturamento (sem dataset conhecido): fallback direto, sem tentar API.
  * - catalogo_*.json e config_catalogo.json são mapeados para a API
  *   (se o backend responder 403 para o papel, cai para o JSON original).
+ * Perf (v6): card de status "nuvem" com icone animado por estado
+ * (consultando/gerando/atualizacao/erro) e certinho animado ao concluir.
  * Perf (v5): watchdog por progresso/estilo computado (overlay
  * oculto por CSS nao dispara aviso); token vinculado ao usuario
  * legado (radar_usuario) — token de outro vendedor/ADM nunca e
@@ -130,7 +132,7 @@
      15/12): substitui a faixa de cima (#connection-status /
      #hybrid-sync-status escondidas). Mostra status enquanto a pagina
      e gerada, atualizacao detectada (ETag mudou) e, se a sessao do
-     banco nao confirmar, login inline (senha do Radar 2) sem sair
+     nuvem nao confirmar, login inline (senha do Radar 2) sem sair
      da pagina — ADM logado no antigo nao fica em loop de aviso. */
   var cardState = { pending: 0, done: 0, total: 0, errors: 0, lastProgress: Date.now(),
     updated: false, hideTimer: null, loginShown: false };
@@ -149,15 +151,41 @@
       '@media(max-width:760px){#radar-status-card{bottom:96px}}' +
       '#radar-status-card.rsc-hide{opacity:0;transform:translateY(10px);pointer-events:none}' +
       '#radar-status-card .rsc-head{display:flex;align-items:center;gap:10px;font-weight:800}' +
-      '#radar-status-card .rsc-spin{width:18px;height:18px;flex:0 0 auto;border-radius:50%;' +
-      'border:2.5px solid #cfe3f5;border-top-color:#1e6fb8;animation:rsc-rot .8s linear infinite}' +
+      '#radar-status-card{animation:rsc-in .35s ease both}' +
+      '@keyframes rsc-in{from{opacity:0;transform:translateY(12px) scale(.98)}}' +
+      '#radar-status-card .rsc-icon{width:36px;height:36px;flex:0 0 auto;border-radius:50%;' +
+      'display:grid;place-items:center;color:#1e6fb8;background:linear-gradient(145deg,#e3f0fc,#eef7ff);' +
+      'box-shadow:inset 0 0 0 1px rgba(30,111,184,.14)}' +
+      '#radar-status-card .rsc-icon svg{width:21px;height:21px;overflow:visible}' +
+      '#radar-status-card .rsc-icon[data-state="ok"]{color:#fff;background:linear-gradient(145deg,#22c55e,#15803d);' +
+      'box-shadow:0 6px 16px rgba(22,163,74,.35);animation:rsc-pop .45s cubic-bezier(.2,1.6,.4,1) both}' +
+      '#radar-status-card .rsc-icon[data-state="update"]{color:#7c3aed;background:linear-gradient(145deg,#ede9fe,#f5f3ff)}' +
+      '#radar-status-card .rsc-icon[data-state="warn"],#radar-status-card .rsc-icon[data-state="error"]' +
+      '{color:#b45309;background:linear-gradient(145deg,#fef3c7,#fffbeb)}' +
+      '#radar-status-card .rsc-icon[data-state="lock"]{color:#0f766e;background:linear-gradient(145deg,#ccfbf1,#f0fdfa)}' +
+      '@keyframes rsc-pop{0%{transform:scale(.55)}60%{transform:scale(1.14)}100%{transform:scale(1)}}' +
+      '#radar-status-card .rsc-i-cloud{animation:rsc-float 1.6s ease-in-out infinite}' +
+      '@keyframes rsc-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.6px)}}' +
+      '#radar-status-card .rsc-i-arrow{animation:rsc-drop 1.1s ease-in-out infinite}' +
+      '@keyframes rsc-drop{0%,100%{transform:translateY(-1px);opacity:.55}55%{transform:translateY(1.8px);opacity:1}}' +
+      '#radar-status-card .rsc-i-spin{transform-origin:center;animation:rsc-rot 1.15s linear infinite}' +
       '@keyframes rsc-rot{to{transform:rotate(360deg)}}' +
-      '#radar-status-card .rsc-ok{width:18px;height:18px;flex:0 0 auto;border-radius:50%;' +
-      'background:#16a34a;color:#fff;display:grid;place-items:center;font-size:11px}' +
+      '#radar-status-card .rsc-i-line{stroke-dasharray:14;stroke-dashoffset:14;animation:rsc-draw 1.3s ease infinite}' +
+      '#radar-status-card .rsc-i-line2{animation-delay:.25s}' +
+      '@keyframes rsc-draw{0%{stroke-dashoffset:14}55%,100%{stroke-dashoffset:0}}' +
+      '#radar-status-card .rsc-i-check{stroke-dasharray:16;stroke-dashoffset:16;animation:rsc-draw .5s .18s ease forwards}' +
+      '#radar-status-card .rsc-i-ring{stroke-dasharray:64;stroke-dashoffset:64;animation:rsc-draw .55s ease forwards}' +
+      '#radar-status-card .rsc-i-pulse{transform-origin:center;animation:rsc-pulse 1.4s ease-in-out infinite}' +
+      '@keyframes rsc-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}' +
+      '#radar-status-card .rsc-i-shake{animation:rsc-shake .5s ease both}' +
+      '@keyframes rsc-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-1.6px)}75%{transform:translateX(1.6px)}}' +
+      '@media(prefers-reduced-motion:reduce){#radar-status-card,#radar-status-card *{animation:none!important}}' +
       '#radar-status-card .rsc-sub{margin-top:5px;color:#5b7186;font-size:12.5px;line-height:1.45}' +
       '#radar-status-card .rsc-bar{height:6px;border-radius:99px;background:#e3edf7;margin-top:10px;overflow:hidden}' +
       '#radar-status-card .rsc-bar i{display:block;height:100%;border-radius:99px;' +
-      'background:linear-gradient(90deg,#1e6fb8,#16a34a);transition:width .4s}' +
+      'background:linear-gradient(90deg,#1e6fb8,#22c55e,#1e6fb8);background-size:200% 100%;' +
+      'animation:rsc-shimmer 1.4s linear infinite;transition:width .4s}' +
+      '@keyframes rsc-shimmer{to{background-position:-200% 0}}' +
       '#radar-status-card input{width:100%;box-sizing:border-box;margin-top:8px;padding:10px 12px;' +
       'border:1px solid #cfdeee;border-radius:12px;font:inherit}' +
       '#radar-status-card button.rsc-go{width:100%;margin-top:10px;padding:11px;border:0;' +
@@ -168,8 +196,8 @@
     el.id = 'radar-status-card';
     el.setAttribute('role', 'status');
     el.setAttribute('aria-live', 'polite');
-    el.innerHTML = '<div class="rsc-head"><span class="rsc-spin"></span>' +
-      '<span class="rsc-title">Consultando banco de dados…</span>' +
+    el.innerHTML = '<div class="rsc-head"><span class="rsc-icon" data-state="cloud"></span>' +
+      '<span class="rsc-title">Consultando a nuvem…</span>' +
       '<button type="button" class="rsc-x" aria-label="Fechar">×</button></div>' +
       '<div class="rsc-sub"></div><div class="rsc-bar"><i style="width:4%"></i></div>' +
       '<div class="rsc-login" hidden></div>';
@@ -179,23 +207,69 @@
     document.body.appendChild(el);
     return el;
   }
-  function cardRender(title, sub, done) {
+  var RSC_ICONS = {
+    cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path class="rsc-i-cloud" d="M17.5 19a4.5 4.5 0 0 0 .4-8.98 6.5 6.5 0 0 0-12.6 1.7A4 4 0 0 0 6 19h11.5Z"/>' +
+      '<path class="rsc-i-arrow" d="M12 11v6m0 0 2.4-2.4M12 17l-2.4-2.4"/></svg>',
+    page: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<rect x="4" y="3" width="16" height="18" rx="3"/>' +
+      '<path class="rsc-i-line" d="M8 9h8"/><path class="rsc-i-line rsc-i-line2" d="M8 13h5"/>' +
+      '<circle cx="17" cy="17" r="1" fill="currentColor" stroke="none"/></svg>',
+    update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path class="rsc-i-spin" d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>',
+    ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<circle class="rsc-i-ring" cx="12" cy="12" r="10" stroke-width="1.6" opacity=".65"/>' +
+      '<path class="rsc-i-check" d="m7.5 12.5 3 3 6-6.5"/></svg>',
+    warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path class="rsc-i-shake" d="M12 4 2.8 20h18.4L12 4Z"/><path d="M12 10v4.5"/>' +
+      '<circle cx="12" cy="17.4" r=".6" fill="currentColor"/></svg>',
+    error: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path class="rsc-i-pulse" d="M6.5 18.5a4 4 0 0 1-.6-7.94 6.5 6.5 0 0 1 12.4-1.4"/>' +
+      '<path d="m4 4 16 16"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<rect class="rsc-i-pulse" x="5" y="10.5" width="14" height="9.5" rx="2.5"/>' +
+      '<path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/><circle cx="12" cy="15.2" r="1.2" fill="currentColor" stroke="none"/></svg>'
+  };
+  function cardRender(title, sub, state) {
     var el = cardEl(); if (!el) return;
+    if (state === true) state = 'ok';
+    if (!state) state = 'cloud';
     el.classList.remove('rsc-hide');
     el.querySelector('.rsc-title').textContent = title;
     el.querySelector('.rsc-sub').textContent = sub || '';
-    var spin = el.querySelector('.rsc-spin');
-    if (spin) spin.className = done ? 'rsc-ok' : 'rsc-spin';
-    if (done && spin) spin.textContent = '✓';
+    var icon = el.querySelector('.rsc-icon');
+    if (icon && icon.getAttribute('data-state') !== state) {
+      icon.setAttribute('data-state', state);
+      icon.innerHTML = RSC_ICONS[state] || RSC_ICONS.cloud;
+    } else if (icon && !icon.innerHTML) {
+      icon.innerHTML = RSC_ICONS[state] || RSC_ICONS.cloud;
+    }
+    var final = state === 'ok' || state === 'warn' || state === 'error';
     var pct = cardState.total
       ? Math.max(4, Math.round(cardState.done / cardState.total * 100)) : 4;
-    el.querySelector('.rsc-bar i').style.width = (done ? 100 : pct) + '%';
+    el.querySelector('.rsc-bar i').style.width = (final ? 100 : pct) + '%';
+  }
+  function cardProgresso() {
+    var pct = cardState.total ? cardState.done / cardState.total : 0;
+    if (pct >= 0.7 && cardState.done > 0) {
+      cardRender('Gerando a página…',
+        cardState.done + ' de ' + cardState.total + ' fontes da nuvem · montando a tela', 'page');
+    } else {
+      cardRender('Consultando a nuvem…',
+        cardState.done + ' de ' + cardState.total + ' fontes · buscando os dados', 'cloud');
+    }
   }
   function cardStart() {
     cardState.pending++; cardState.total++; cardState.lastProgress = Date.now();
     clearTimeout(cardState.hideTimer);
-    cardRender('Consultando banco de dados…',
-      cardState.done + ' de ' + cardState.total + ' fontes · gerando a página');
+    cardProgresso();
   }
   function cardFinish(ok, updated) {
     cardState.lastProgress = Date.now();
@@ -203,38 +277,45 @@
     cardState.done++;
     if (!ok) cardState.errors++;
     if (updated) cardState.updated = true;
-    if (cardState.pending > 0) {
-      cardRender('Consultando banco de dados…',
-        cardState.done + ' de ' + cardState.total + ' fontes · gerando a página');
-      return;
-    }
+    if (cardState.pending > 0) { cardProgresso(); return; }
     if (cardState.loginShown) return;
     var hora = new Date().toLocaleTimeString('pt-BR',
       { hour: '2-digit', minute: '2-digit' });
+    clearTimeout(cardState.hideTimer);
+    var esconderEm = 4200;
     if (cardState.errors && cardState.done === cardState.errors) {
-      cardRender('Banco indisponível agora',
-        'A página segue com o que já carregou. Tente atualizar em instantes.', true);
+      cardRender('Nuvem indisponível agora',
+        'A página segue com o que já carregou. Tente atualizar em instantes.', 'error');
     } else if (cardState.updated) {
       cardRender('Atualização detectada',
-        'Dados novos do banco carregados às ' + hora + '.', true);
+        'Dados novos da nuvem chegando…', 'update');
+      esconderEm = 5400;
+      setTimeout(function () {
+        if (cardState.pending === 0 && !cardState.loginShown) {
+          cardRender('Dados atualizados da nuvem',
+            'Atualização carregada às ' + hora + '.', 'ok');
+        }
+      }, 950);
+    } else if (cardState.errors) {
+      cardRender('Dados atualizados da nuvem',
+        'Quase tudo carregou · ' + hora + '. Algumas fontes demoraram.', 'warn');
     } else {
-      cardRender('Dados atualizados do banco',
-        cardState.done + ' fonte(s) consultada(s) · ' + hora, true);
+      cardRender('Dados atualizados da nuvem',
+        cardState.done + ' fonte(s) consultada(s) · ' + hora, 'ok');
     }
-    clearTimeout(cardState.hideTimer);
     cardState.hideTimer = setTimeout(function () {
       var el = document.getElementById('radar-status-card');
       if (el && !cardState.loginShown) el.classList.add('rsc-hide');
-    }, 4200);
+    }, esconderEm);
   }
   function avisoSessao() {
     if (cardState.loginShown) return;
     cardState.loginShown = true;
     var el = cardEl(); if (!el) return;
     clearTimeout(cardState.hideTimer);
-    cardRender('Reconectar ao banco',
+    cardRender('Reconectar à nuvem',
       'Sua sessão do Radar 2 não confirmou. Entre com a senha do ' +
-      'portal novo para carregar os dados pesados sem travar.', false);
+      'portal novo para carregar os dados pesados sem travar.', 'lock');
     var box = el.querySelector('.rsc-login');
     box.hidden = false;
     var lastId = '';
@@ -257,7 +338,7 @@
       parallelLogin(id, pw).then(function (ok) {
         if (ok) {
           try { window.localStorage.setItem('radar_api_last_id', id); } catch (_) {}
-          cardRender('Sessão confirmada', 'Recarregando os dados do banco…', true);
+          cardRender('Sessão confirmada', 'Recarregando os dados da nuvem…', 'ok');
           setTimeout(function () { window.location.reload(); }, 500);
         } else {
           go.disabled = false; go.textContent = 'Entrar e carregar dados';
@@ -271,7 +352,7 @@
     });
   }
   function mostrarAviso(mensagem) {
-    cardRender('Aviso', mensagem, true);
+    cardRender('Aviso', mensagem, 'warn');
     clearTimeout(cardState.hideTimer);
     cardState.hideTimer = setTimeout(function () {
       var el = document.getElementById('radar-status-card');
@@ -717,7 +798,7 @@
         // Login inline SO com sessao confirmada invalida apos
         // reconexao automatica; timeout/5xx nao pede senha.
         if (err && err.sessionInvalid) avisoSessao();
-        else if (err) mostrarAviso('Banco demorando para responder. ' +
+        else if (err) mostrarAviso('Nuvem demorando para responder. ' +
           'A página segue utilizável; atualize em instantes.');
         return Promise.resolve(emptyArrayResponse());
       }
@@ -908,7 +989,7 @@
   }
 
   // Exposto só para teste/diagnóstico (sem dados).
-  window.RadarApiAdapter = { version: 5, mapUrl: mapUrl, apiBase: API_BASE,
+  window.RadarApiAdapter = { version: 6, mapUrl: mapUrl, apiBase: API_BASE,
     timeoutMs: TIMEOUT_MS, cacheTtlMs: CACHE_TTL_MS,
     desde13Meses: desde13Meses, vendedorCampos: VENDEDOR_CAMPOS };
 })();
