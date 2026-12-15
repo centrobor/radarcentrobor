@@ -2405,8 +2405,8 @@
                 <div class="charts-grid">
                     <div class="chart-card"><h3><i class="fas fa-chart-line"></i> Evolução Mensal</h3><div class="chart-container"><canvas id="revenueChart"></canvas></div></div>
                     <div class="chart-card"><h3><i class="fas fa-chart-bar"></i> Realizado x Meta</h3><div class="chart-container"><canvas id="yearlyGoalsChart"></canvas></div></div>
-                    <div class="chart-card"><h3><i class="fas fa-medal"></i> Top Vendedores</h3><div class="chart-container"><canvas id="salesRankingChart"></canvas></div></div>
-                    <div class="chart-card"><h3><i class="fas fa-building"></i> Ranking de Clientes (Top 10)</h3><div class="chart-container"><canvas id="clientRankingChart"></canvas></div></div>
+                    <div class="chart-card"><h3><i class="fas fa-medal"></i> Top Vendedores (ano atual)</h3><div class="chart-container"><canvas id="salesRankingChart"></canvas></div></div>
+                    <div class="chart-card"><h3><i class="fas fa-building"></i> Ranking de Clientes (Top 10 · ano atual)</h3><div class="chart-container"><canvas id="clientRankingChart"></canvas></div></div>
                 </div>
             </div>
         </div>
@@ -2615,6 +2615,11 @@
                 metasConsolidada: `https://opensheet.elk.sh/${SHEET_ID}/meta_faturamento_consolidado_meses`
             };
             const VENDEDORES_MAP = {
+                "1": "Eduardo Mineiro",
+                "2": "Dimas Lima",
+                "4": "Rubens Alvarenga",
+                "24": "Fabiano Santana",
+                "116": "Giovanni Bezerra",
                 "33": "Fábio Prado",
                 "49": "Matheus Santos",
                 "51": "Lorena Martins",
@@ -3604,7 +3609,7 @@
                 const topVend = Object.entries(sellerMap).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([cod, val]) => [VENDEDORES_MAP[cod] || cod, val]);
                 if (charts.salesRankingChart) { charts.salesRankingChart.data.labels = topVend.map(v => v[0]); charts.salesRankingChart.data.datasets[0].data = topVend.map(v => v[1]); } else charts.salesRankingChart = new Chart(document.getElementById('salesRankingChart'), { type: 'bar', data: { labels: topVend.map(v => v[0]), datasets: [{ label: 'Vendas (R$)', data: topVend.map(v => v[1]), backgroundColor: '#2b4c7a' }] }, options: { indexAxis: 'y', responsive: true } });
                 charts.salesRankingChart.update();
-                const clientMap = {}; allFaturados.forEach(f => { const emp = (f['Empresa'] || '').split('-')[0].trim().toUpperCase(); const cod = normalizarCodVendedor(f['Cod. Vendedor']); if (emp && cod !== '80' && (!vendCode || vendCode == 'all' || cod === vendCode)) clientMap[emp] = (clientMap[emp] || 0) + cleanNumber(f['Valor Mercadoria']); });
+                const clientMap = {}; allFaturados.forEach(f => { const emp = String(f['Empresa'] || '').trim().toUpperCase(); const cod = normalizarCodVendedor(f['Cod. Vendedor']); const dt = parseDataBR(f['Data']); if (emp && dt && dt.getFullYear() === ano && cod !== '80' && (!vendCode || vendCode == 'all' || cod === normalizarCodVendedor(vendCode))) clientMap[emp] = (clientMap[emp] || 0) + cleanNumber(f['Valor Mercadoria']); });
                 const topCli = Object.entries(clientMap).sort((a, b) => b[1] - a[1]).slice(0, 10);
                 if (charts.clientRankingChart) { charts.clientRankingChart.data.labels = topCli.map(c => c[0]); charts.clientRankingChart.data.datasets[0].data = topCli.map(c => c[1]); } else charts.clientRankingChart = new Chart(document.getElementById('clientRankingChart'), { type: 'bar', data: { labels: topCli.map(c => c[0]), datasets: [{ label: 'Faturamento (R$)', data: topCli.map(c => c[1]), backgroundColor: '#5d6f88' }] }, options: { indexAxis: 'y', responsive: true } });
                 charts.clientRankingChart.update();
