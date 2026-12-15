@@ -255,6 +255,26 @@
     '.modal .modal-content{box-shadow:0 12px 40px rgba(15,35,60,.10),0 2px 10px rgba(15,35,60,.06)!important;border:1px solid rgba(226,232,240,.92)}',
     '#awards-standalone-modal{background:rgba(248,250,252,.72)!important;backdrop-filter:blur(10px) saturate(1.08)!important;-webkit-backdrop-filter:blur(10px) saturate(1.08)!important}',
     '#awards-standalone-modal .awards-modal-content{box-shadow:0 12px 40px rgba(15,35,60,.10),0 2px 10px rgba(15,35,60,.06)!important}',
+    /* Menu inferior no padrao novo (Edu 15/12/2026): barra flutuante
+       em pilula igual ao Radar 2, sem mudar o design da pagina nem os
+       destinos/cliques existentes. Vale pras 12 paginas internas. */
+    '.mobile-bottom-bar{left:12px!important;right:12px!important;width:auto!important;bottom:calc(10px + env(safe-area-inset-bottom,0px))!important;border:1px solid rgba(203,213,225,.85)!important;border-radius:28px!important;background:rgba(255,255,255,.94)!important;backdrop-filter:blur(18px) saturate(1.1)!important;-webkit-backdrop-filter:blur(18px) saturate(1.1)!important;box-shadow:0 14px 36px rgba(15,35,60,.16),0 2px 8px rgba(15,35,60,.08)!important;padding:6px!important;gap:2px;z-index:60!important}',
+    '.mobile-bottom-bar .bb-item{flex:0 0 auto;min-width:64px;min-height:54px;justify-content:center;gap:3px;padding:6px 10px!important;border-radius:22px!important;color:#475569!important;font-size:.68rem;font-weight:700;line-height:1.1;-webkit-tap-highlight-color:transparent;transition:background .18s ease,color .18s ease;scroll-snap-align:center}',
+    '.mobile-bottom-bar .bb-item i{font-size:1.22rem;line-height:1}',
+    '.mobile-bottom-bar .bb-item span{white-space:nowrap}',
+    '.mobile-bottom-bar .bb-item.active{background:#e8eef5!important;color:#0b2440!important}',
+    '.mobile-bottom-bar .bb-item:active{background:#eef2f7!important}',
+    '.mobile-bottom-bar .bb-item:focus-visible{outline:2px solid #16a34a;outline-offset:2px}',
+    '.mobile-bottom-bar>#dynamic-bottom-menu{scroll-snap-type:x proximity;scroll-padding:6px;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}',
+    '.mobile-bottom-bar>#bb-alertas{flex:none;border-left:1px solid rgba(203,213,225,.7)!important;border-radius:0 22px 22px 0!important}',
+    '.mobile-bottom-bar .badge-dot{top:4px!important;right:12px!important}',
+    '@media(max-width:900px){body{padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))!important}}',
+    '@media(prefers-reduced-motion:reduce){.mobile-bottom-bar .bb-item{transition:none}}',
+    /* Menu lateral alinhado ao padrao novo: branco esmaecido, raio e
+       sombra leve, itens com area de toque confortavel. */
+    '.hamburger-menu{border-radius:24px 0 0 24px!important;box-shadow:-12px 0 36px rgba(15,35,60,.12)!important}',
+    '.hamburger-menu .menu-item{min-height:46px;border-radius:14px!important}',
+    '.hamburger-overlay{background:rgba(248,250,252,.55)!important;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}',
     /* Slide dentro do carrossel existente (igual ao Radar 2): mesma
        largura/altura dos banners de imagem, sem caixa separada. */
     '.rc-conquista{position:relative;flex:0 0 100%;width:100%;min-width:100%;min-height:380px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;overflow:hidden;isolation:isolate;color:#fff;cursor:default;font-family:Inter,system-ui,-apple-system,sans-serif;',
@@ -667,7 +687,27 @@
       .then(function (r) { return r.ok ? r.json() : []; })
       .catch(function () { return []; });
   }
+  /* Estado ativo do menu inferior: so visual/acessibilidade, sem
+     interceptar o clique (destinos e handlers da pagina intactos). */
+  function melhorarMenuInferior() {
+    var barra = document.querySelector('.mobile-bottom-bar');
+    if (!barra || barra.dataset.rcMenuNovo) return;
+    barra.dataset.rcMenuNovo = '1';
+    barra.setAttribute('role', 'navigation');
+    barra.setAttribute('aria-label', 'Menu principal');
+    barra.addEventListener('click', function (ev) {
+      var item = ev.target.closest ? ev.target.closest('.bb-item') : null;
+      if (!item || !barra.contains(item)) return;
+      barra.querySelectorAll('.bb-item.active').forEach(function (el) {
+        el.classList.remove('active'); el.removeAttribute('aria-current');
+      });
+      item.classList.add('active');
+      item.setAttribute('aria-current', 'page');
+    });
+  }
+
   function iniciar() {
+    melhorarMenuInferior();
     var hoje = new Date();
     var base = baseDados();
     Promise.all([
