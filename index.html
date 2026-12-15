@@ -1573,18 +1573,17 @@
             });
 
             function parseData(str) {
-                if (!str) return null;
-                let match = str.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-                if (match) {
-                    const [_, d, m, y] = match;
-                    return new Date(parseInt(y), parseInt(m) - 1, parseInt(d));
-                }
-                match = str.match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
-                if (match) {
-                    const [_, y, m, d] = match;
-                    return new Date(parseInt(y), parseInt(m) - 1, parseInt(d));
-                }
-                return null;
+                if (str instanceof Date) return isNaN(str) ? null : str;
+                const raw = String(str ?? '').trim();
+                if (!raw) return null;
+                let match = raw.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/);
+                let d, mo, y;
+                if (match) { d = +match[1]; mo = +match[2]; y = +match[3]; }
+                else if ((match = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:T.*)?$/))) { y = +match[1]; mo = +match[2]; d = +match[3]; }
+                else if ((match = raw.match(/^(\d{4})-(\d{1,2})$/))) { y = +match[1]; mo = +match[2]; d = 1; }
+                else return null;
+                const data = new Date(y, mo - 1, d);
+                return data.getFullYear() === y && data.getMonth() === mo - 1 && data.getDate() === d ? data : null;
             }
 
             async function realizarLogin(event) {

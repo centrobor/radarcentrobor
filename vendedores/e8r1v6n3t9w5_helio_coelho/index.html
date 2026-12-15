@@ -569,7 +569,8 @@
         banners: `https://opensheet.elk.sh/${SHEET_ID}/banners`,
         postagens: `https://opensheet.elk.sh/${SHEET_ID}/postagens`,
         campanhas_especiais: `https://opensheet.elk.sh/${SHEET_ID}/campanhas_especiais`,
-        informacoes: `https://opensheet.elk.sh/${SHEET_ID}/informacoes`
+        informacoes: `https://opensheet.elk.sh/${SHEET_ID}/informacoes`,
+        metasConsolidadas: `https://opensheet.elk.sh/${SHEET_ID}/meta_faturamento_consolidado_meses`
     };
 
     let codVendedor = COD_VENDEDOR;
@@ -604,11 +605,21 @@
     }
 
     const cleanNumber = (v) => {
-        if (v === null || v === undefined || v === '') return 0;
-        if (typeof v === 'number') return v;
-        return parseFloat(String(v).replace(/[R\$\s]/g, '').replace(/\./g, '').replace(',', '.')) || 0;
-    };
-    const extrairCodigo = (str) => { const m = String(str||'').match(/^(\d+)/); return m ? m[1] : null; };
+            if (v === null || v === undefined || v === '') return 0;
+            if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+            // 'R$ 1.234,56' (BR) e '1234.56' (decimal) valem o mesmo; nunca 100x.
+            let s = String(v).replace(/R\$/gi, '').replace(/[\s\u00A0\u202F]/g, '').trim();
+            if (!s) return 0;
+            if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+            else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
+            const n = Number(s);
+            return Number.isFinite(n) ? n : (parseFloat(s) || 0);
+        };
+        const normalizarCodVendedor = (v) => {
+            const s = String(v ?? '').trim();
+            return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s;
+        };
+    const extrairCodigo = (str) => { const m = String(str ?? '').trim().match(/^(\d+)/); return m ? normalizarCodVendedor(m[1]) : null; };
     const formatarMoeda = (v) => 'R$ ' + (Math.round(v*100)/100).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
     const formatarData = (d) => d ? d.toLocaleDateString('pt-BR') : '';
     const formatMonthKey = (date) => {
@@ -616,11 +627,84 @@
         return `${meses[date.getMonth()]}/${date.getFullYear().toString().slice(-2)}`;
     };
     const parseDataBR = (str) => {
-        if (!str) return null;
-        const partes = String(str).split(' ')[0].split('/');
-        if (partes.length===3) { const d = new Date(partes[2], partes[1]-1, partes[0]); return isNaN(d.getTime()) ? null : d; }
-        return null;
-    };
+            if (!str) return null;
+            if (str instanceof Date) return isNaN(str.getTime()) ? null
+                : new Date(str.getFullYear(), str.getMonth(), str.getDate());
+            const value = String(str).trim();
+            let m = value.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:[T ].*)?$/);
+            if (m) { const d = new Date(+m[3], +m[2] - 1, +m[1]);
+                return d.getFullYear() === +m[3] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[1] ? d : null; }
+            m = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:T.*)?$/);
+            if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3]);
+                return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null; }
+            m = value.match(/^(\d{4})-(\d{1,2})$/);
+            if (m && +m[2] >= 1 && +m[2] <= 12) return new Date(+m[1], +m[2] - 1, 1);
+            return null;
+        };
+        // Chave YYYY-MM de mes_ano/Mês em qualquer formato (BR, ISO, YYYY-MM, MM/YYYY).
+        const mesAnoKeyConsolidado = (row) => {
+            const raw = row && typeof row === 'object'
+                ? (row.mes_ano ?? row['Mês'] ?? row.mes ?? row.competencia ?? row.data ?? row.Data ?? '') : row;
+            const d = parseDataBR(raw);
+            if (d) return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            const m = String(raw || '').trim().match(/^(\d{1,2})[\/-](\d{4})$/);
+            return m && +m[1] >= 1 && +m[1] <= 12 ? `${m[2]}-${String(+m[1]).padStart(2, '0')}` : null;
+        };
+        // Time/empresa: consolidado linha id 10 (fallback id 12; nunca somar as duas).
+        // Duplicatas da mesma linha/mês somam. Faturados crus não entram no KPI do time.
+        const faturadoTimeConsolidadoMes = (rows, ano, mes) => {
+            const key = `${ano}-${String(mes).padStart(2, '0')}`;
+            const soma = (id) => {
+                let total = 0, tem = false;
+                (Array.isArray(rows) ? rows : []).forEach(r => {
+                    if (normalizarCodVendedor(r?.id_vendedor ?? r?.codigo ?? r?.cod_vendedor) !== id) return;
+                    if (mesAnoKeyConsolidado(r) !== key) return;
+                    if (String(r.faturado ?? '').trim() === '') return;
+                    tem = true; total += cleanNumber(r.faturado);
+                });
+                return tem ? total : null;
+            };
+            const dimas = soma('10');
+            if (dimas !== null) return dimas;
+            const eduardo = soma('12');
+            return eduardo !== null ? eduardo : 0;
+        };
+        const faturadoTimeConsolidadoPeriodo = (rows, ano, mesIni, mesFim) => {
+            let total = 0;
+            for (let m = mesIni; m <= mesFim; m++) total += faturadoTimeConsolidadoMes(rows, ano, m);
+            return total;
+        };
+        // Individual no consolidado (duplicatas/categorias somam); null se não houver linha.
+        const faturadoConsolidadoVendedorMes = (rows, ano, mes, cod) => {
+            const key = `${ano}-${String(mes).padStart(2, '0')}`, id = normalizarCodVendedor(cod);
+            let total = 0, tem = false;
+            (Array.isArray(rows) ? rows : []).forEach(r => {
+                if (normalizarCodVendedor(r?.id_vendedor ?? r?.codigo ?? r?.cod_vendedor) !== id) return;
+                if (mesAnoKeyConsolidado(r) !== key) return;
+                if (String(r.faturado ?? '').trim() === '') return;
+                tem = true; total += cleanNumber(r.faturado);
+            });
+            return tem ? total : null;
+        };
+        const faturadoConsolidadoVendedorPeriodo = (rows, ano, mesIni, mesFim, cod) => {
+            let total = 0, tem = false;
+            for (let m = mesIni; m <= mesFim; m++) {
+                const v = faturadoConsolidadoVendedorMes(rows, ano, m, cod);
+                if (v !== null) { tem = true; total += v; }
+            }
+            return tem ? total : null;
+        };
+        // Meta do time vem de metas (metas.json), não do consolidado.
+        const metaTimeMetasMes = (rows, ano, mes) => {
+            const key = `${ano}-${String(mes).padStart(2, '0')}`;
+            const row = (Array.isArray(rows) ? rows : []).find(r => mesAnoKeyConsolidado(r) === key);
+            return row ? cleanNumber(row['Meta (R$)'] ?? row.meta_mensal ?? row.meta ?? 0) : 0;
+        };
+        const metaTimeMetasPeriodo = (rows, ano, mesIni, mesFim) => {
+            let total = 0;
+            for (let m = mesIni; m <= mesFim; m++) total += metaTimeMetasMes(rows, ano, m);
+            return total;
+        };
     const isBusinessDay = (d) => d.getDay()!==0 && d.getDay()!==6;
     const businessDaysBetween = (s,e) => { let c=0, cur=new Date(s); cur.setHours(0,0,0,0); const end=new Date(e); end.setHours(23,59,59,999); while(cur<=end){ if(isBusinessDay(cur)) c++; cur.setDate(cur.getDate()+1); } return c; };
     const firstBusinessDayOfMonth = (y,m) => { let d=new Date(y,m,1); while(!isBusinessDay(d)) d.setDate(d.getDate()+1); return new Date(d); };
@@ -930,30 +1014,24 @@
     }
 
     async function renderAll(selectedMonth) {
-        const [metaRawArr, metasGlobais, aprovRaw, fatRaw, aprovFatRaw, carteiraRaw, cotRaw] = await Promise.all([
+        const [metaRawArr, metasGlobais, aprovRaw, fatRaw, aprovFatRaw, carteiraRaw, cotRaw, consolidadoRaw] = await Promise.all([
             carregarJSON(BASES.meta), carregarJSON(BASES.metasGlobais), carregarJSON(BASES.aprovados),
             carregarJSON(BASES.faturados), carregarJSON(BASES.aprovadosfaturados),
-            carregarJSON(BASES.carteira), carregarJSON(BASES.cotacoes)
+            carregarJSON(BASES.carteira), carregarJSON(BASES.cotacoes),
+            carregarJSON(BASES.metasConsolidadas).catch(() => [])
         ]);
 
-        const metaArr = metaRawArr.filter(m => String(m.id_vendedor||'').trim() === codVendedor);
+        const metaArr = metaRawArr.filter(m => normalizarCodVendedor(m.id_vendedor) === normalizarCodVendedor(codVendedor));
         const meta = metaArr.length>0 ? metaArr[0] : {};
 
-        let metaTimeMensal = 0;
-        if (selectedMonth) {
-            const [mesAbrev, anoShort] = selectedMonth.split('/');
-            const mesesMap = {jan:'01',fev:'02',mar:'03',abr:'04',mai:'05',jun:'06',jul:'07',ago:'08',set:'09',out:'10',nov:'11',dez:'12'};
-            const mesNum = mesesMap[mesAbrev];
-            if (mesNum && anoShort) {
-                const chave = `20${anoShort}-${mesNum}`;
-                const metaEntry = metasGlobais.find(m => m['Mês'] === chave);
-                if (metaEntry) metaTimeMensal = cleanNumber(metaEntry['Meta (R$)']);
-            }
-        }
+        const mesesAbrevMap = {jan:1,fev:2,mar:3,abr:4,mai:5,jun:6,jul:7,ago:8,set:9,out:10,nov:11,dez:12};
+        const [mesAbrevSel, anoShortSel] = String(selectedMonth || formatMonthKey(new Date())).split('/');
+        const anoSel = 2000 + parseInt(anoShortSel), mesSel = mesesAbrevMap[mesAbrevSel] || (new Date().getMonth() + 1);
+        const metaTimeMensal = metaTimeMetasMes(metasGlobais, anoSel, mesSel);
 
         const filtrarPorNome = (lista, campo) => lista.filter(i => removeAcentos(String(i[campo]||'').toLowerCase()).includes(removeAcentos(nomeVendedor.toLowerCase())));
-        const filtrarPorCod = (lista, campo) => lista.filter(i => String(i[campo]||'').trim() === codVendedor);
-        const filtrarPorCodExtraido = (lista, campo) => lista.filter(i => extrairCodigo(i[campo]) === codVendedor);
+        const filtrarPorCod = (lista, campo) => lista.filter(i => normalizarCodVendedor(i[campo]) === normalizarCodVendedor(codVendedor));
+        const filtrarPorCodExtraido = (lista, campo) => lista.filter(i => extrairCodigo(i[campo]) === normalizarCodVendedor(codVendedor));
 
         const aprovFull = filtrarPorNome(aprovRaw, 'Vendedor');
         const fatFull = filtrarPorCod(fatRaw, 'Cod. Vendedor');
@@ -978,12 +1056,7 @@
         const aprovFat = filterByMonth(aprovFatFull, 'Data');
 
         const totalFaturado = fat.reduce((s,i)=>s+cleanNumber(i['Valor Mercadoria']),0);
-        const totalFaturadoTime = fatRaw.reduce((acc, item) => {
-            const d = parseDataBR(item['Data']);
-            if (!d) return acc;
-            if (selectedMonth && formatMonthKey(d)!==selectedMonth) return acc;
-            return acc + cleanNumber(item['Valor Mercadoria']);
-        }, 0);
+        const totalFaturadoTime = faturadoTimeConsolidadoMes(consolidadoRaw, anoSel, mesSel);
 
         const totalAprovFat = aprovFat.reduce((s,i)=>s+cleanNumber(i['Total Bruto']),0);
         const itensVendidos = aprov.reduce((s,i)=>s+cleanNumber(i['Quantidade']),0) + fat.reduce((s,i)=>s+cleanNumber(i['Quantidade']),0);
@@ -1008,10 +1081,10 @@
             const [mesStr,anoStr] = selectedMonth.split('/');
             const mesesMap = {jan:0,fev:1,mar:2,abr:3,mai:4,jun:5,jul:6,ago:7,set:8,out:9,nov:10,dez:11};
             const monthIdx = mesesMap[mesStr];
-            if (monthIdx!==undefined) cutoffDate = lastBusinessDayOfMonth(2000+parseInt(anoStr), monthIdx);
+            if (monthIdx!==undefined) { const fimMesCalendario = new Date(2000+parseInt(anoStr), monthIdx+1, 0, 23, 59, 59, 999); if (fimMesCalendario < cutoffDate) cutoffDate = fimMesCalendario; }
         }
         const year = cutoffDate.getFullYear();
-        const startOfYear = firstBusinessDayOfMonth(year, 0);
+        const startOfYear = new Date(year, 0, 1);
         const faturamentoAcumulado = fatFull.filter(item => { const d=parseDataBR(item['Data']); return d && d>=startOfYear && d<=cutoffDate; }).reduce((acc,item)=>acc+cleanNumber(item['Valor Mercadoria']),0);
 
         let startOfSemester;
@@ -1020,11 +1093,11 @@
             const mesesMap2 = {jan:0,fev:1,mar:2,abr:3,mai:4,jun:5,jul:6,ago:7,set:8,out:9,nov:10,dez:11};
             const monthIdx2 = mesesMap2[mesStr2];
             const yearSem = 2000 + parseInt(anoStr2);
-            startOfSemester = firstBusinessDayOfMonth(yearSem, monthIdx2<=5 ? 0 : 6);
+            startOfSemester = new Date(yearSem, monthIdx2<=5 ? 0 : 6, 1);
         } else {
             const yearSem = today.getFullYear();
             const month = today.getMonth();
-            startOfSemester = firstBusinessDayOfMonth(yearSem, month<=5 ? 0 : 6);
+            startOfSemester = new Date(yearSem, month<=5 ? 0 : 6, 1);
         }
         const faturamentoSemestre = fatFull.filter(item => { const d=parseDataBR(item['Data']); return d && d>=startOfSemester && d<=cutoffDate; }).reduce((acc,item)=>acc+cleanNumber(item['Valor Mercadoria']),0);
 
@@ -1056,7 +1129,7 @@
 
         function criarMetaCard(titulo,metaValor,realizado,perc,restante,diasPass,diasRest,projecao,status,cor,icone,idCanvas) {
             const statusBadge = status==='on-track'?'<span class="meta-card-badge badge-on-track"><i class="fas fa-check"></i> No Ritmo</span>':'<span class="meta-card-badge badge-behind"><i class="fas fa-exclamation-triangle"></i> Atenção</span>';
-            return `<div class="meta-card-full"><div class="meta-card-header"><div class="meta-card-title"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${cor};margin-right:8px;"></span>${icone} ${titulo}</div>${statusBadge}</div><div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;"><div style="position:relative;width:90px;height:90px;"><canvas id="${idCanvas}" width="90" height="90"></canvas><div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-weight:700;">${Math.min(perc,100).toFixed(1)}%</div></div><div style="flex:1;"><div style="font-size:0.85rem;"><strong>${formatarMoeda(realizado)}</strong> / ${formatarMoeda(metaValor)}</div><div class="meta-grid-stats"><span><strong>${formatarMoeda(restante)}</strong><br>Faltante</span><span><strong>${diasPass}</strong><br>Dias úteis passados</span><span><strong>${diasRest}</strong><br>Dias úteis restantes</span><span><strong>${formatarMoeda(projecao)}</strong><br>Projeção</span></div></div></div></div>`;
+            return `<div class="meta-card-full"><div class="meta-card-header"><div class="meta-card-title"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${cor};margin-right:8px;"></span>${icone} ${titulo}</div>${statusBadge}</div><div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;"><div style="position:relative;width:90px;height:90px;"><canvas id="${idCanvas}" width="90" height="90"></canvas><div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-weight:700;">${perc.toFixed(1)}%</div></div><div style="flex:1;"><div style="font-size:0.85rem;"><strong>${formatarMoeda(realizado)}</strong> / ${formatarMoeda(metaValor)}</div><div class="meta-grid-stats"><span><strong>${formatarMoeda(restante)}</strong><br>Faltante</span><span><strong>${diasPass}</strong><br>Dias úteis passados</span><span><strong>${diasRest}</strong><br>Dias úteis restantes</span><span><strong>${formatarMoeda(projecao)}</strong><br>Projeção</span></div></div></div></div>`;
         }
         document.getElementById('metas-container').innerHTML =
             criarMetaCard('Meta Mensal',metaMensal,totalFaturado,percMonth,remainingMonth,daysPassedMonth,daysRemainingMonth,projectionMonth,statusMonth,'#2e7d32','<i class="fas fa-calendar-check"></i>','meta-mensal-chart') +
@@ -1415,6 +1488,6 @@
 })();
 </script>
 
-<script src="../../assets/banner-conquista.js?v=2" defer></script>
+<script src="../../assets/banner-conquista.js?v=3" defer></script>
 </body>
 </html>

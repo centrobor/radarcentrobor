@@ -1800,26 +1800,105 @@
 
             // ==================== UTILITÁRIOS ====================
             const cleanNumber = (v) => {
-                if (v === null || v === undefined || v === '') return 0;
-                if (typeof v === 'number') return v;
-                let str = String(v).replace(/[R\$\s]/g, '').replace(/\./g, '').replace(',', '.');
-                return parseFloat(str) || 0;
-            };
+                    if (v === null || v === undefined || v === '') return 0;
+                    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+                    // 'R$ 1.234,56' (BR) e '1234.56' (decimal) valem o mesmo; nunca 100x.
+                    let s = String(v).replace(/R\$/gi, '').replace(/[\s\u00A0\u202F]/g, '').trim();
+                    if (!s) return 0;
+                    if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+                    else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
+                    const n = Number(s);
+                    return Number.isFinite(n) ? n : (parseFloat(s) || 0);
+                };
+                const normalizarCodVendedor = (v) => {
+                    const s = String(v ?? '').trim();
+                    return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s;
+                };
             const formatarMoeda = (v) => 'R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
             const parseDataBR = (str) => {
-                if (!str) return null;
-                const p = String(str).split('/');
-                if (p.length === 3) return new Date(parseInt(p[2]), parseInt(p[1]) - 1, parseInt(p[0]));
-                return null;
-            };
+                    if (!str) return null;
+                    if (str instanceof Date) return isNaN(str.getTime()) ? null
+                        : new Date(str.getFullYear(), str.getMonth(), str.getDate());
+                    const value = String(str).trim();
+                    let m = value.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:[T ].*)?$/);
+                    if (m) { const d = new Date(+m[3], +m[2] - 1, +m[1]);
+                        return d.getFullYear() === +m[3] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[1] ? d : null; }
+                    m = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:T.*)?$/);
+                    if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3]);
+                        return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null; }
+                    m = value.match(/^(\d{4})-(\d{1,2})$/);
+                    if (m && +m[2] >= 1 && +m[2] <= 12) return new Date(+m[1], +m[2] - 1, 1);
+                    return null;
+                };
+                // Chave YYYY-MM de mes_ano/Mês em qualquer formato (BR, ISO, YYYY-MM, MM/YYYY).
+                const mesAnoKeyConsolidado = (row) => {
+                    const raw = row && typeof row === 'object'
+                        ? (row.mes_ano ?? row['Mês'] ?? row.mes ?? row.competencia ?? row.data ?? row.Data ?? '') : row;
+                    const d = parseDataBR(raw);
+                    if (d) return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+                    const m = String(raw || '').trim().match(/^(\d{1,2})[\/-](\d{4})$/);
+                    return m && +m[1] >= 1 && +m[1] <= 12 ? `${m[2]}-${String(+m[1]).padStart(2, '0')}` : null;
+                };
+                // Time/empresa: consolidado linha id 10 (fallback id 12; nunca somar as duas).
+                // Duplicatas da mesma linha/mês somam. Faturados crus não entram no KPI do time.
+                const faturadoTimeConsolidadoMes = (rows, ano, mes) => {
+                    const key = `${ano}-${String(mes).padStart(2, '0')}`;
+                    const soma = (id) => {
+                        let total = 0, tem = false;
+                        (Array.isArray(rows) ? rows : []).forEach(r => {
+                            if (normalizarCodVendedor(r?.id_vendedor ?? r?.codigo ?? r?.cod_vendedor) !== id) return;
+                            if (mesAnoKeyConsolidado(r) !== key) return;
+                            if (String(r.faturado ?? '').trim() === '') return;
+                            tem = true; total += cleanNumber(r.faturado);
+                        });
+                        return tem ? total : null;
+                    };
+                    const dimas = soma('10');
+                    if (dimas !== null) return dimas;
+                    const eduardo = soma('12');
+                    return eduardo !== null ? eduardo : 0;
+                };
+                const faturadoTimeConsolidadoPeriodo = (rows, ano, mesIni, mesFim) => {
+                    let total = 0;
+                    for (let m = mesIni; m <= mesFim; m++) total += faturadoTimeConsolidadoMes(rows, ano, m);
+                    return total;
+                };
+                // Individual no consolidado (duplicatas/categorias somam); null se não houver linha.
+                const faturadoConsolidadoVendedorMes = (rows, ano, mes, cod) => {
+                    const key = `${ano}-${String(mes).padStart(2, '0')}`, id = normalizarCodVendedor(cod);
+                    let total = 0, tem = false;
+                    (Array.isArray(rows) ? rows : []).forEach(r => {
+                        if (normalizarCodVendedor(r?.id_vendedor ?? r?.codigo ?? r?.cod_vendedor) !== id) return;
+                        if (mesAnoKeyConsolidado(r) !== key) return;
+                        if (String(r.faturado ?? '').trim() === '') return;
+                        tem = true; total += cleanNumber(r.faturado);
+                    });
+                    return tem ? total : null;
+                };
+                const faturadoConsolidadoVendedorPeriodo = (rows, ano, mesIni, mesFim, cod) => {
+                    let total = 0, tem = false;
+                    for (let m = mesIni; m <= mesFim; m++) {
+                        const v = faturadoConsolidadoVendedorMes(rows, ano, m, cod);
+                        if (v !== null) { tem = true; total += v; }
+                    }
+                    return tem ? total : null;
+                };
+                // Meta do time vem de metas (metas.json), não do consolidado.
+                const metaTimeMetasMes = (rows, ano, mes) => {
+                    const key = `${ano}-${String(mes).padStart(2, '0')}`;
+                    const row = (Array.isArray(rows) ? rows : []).find(r => mesAnoKeyConsolidado(r) === key);
+                    return row ? cleanNumber(row['Meta (R$)'] ?? row.meta_mensal ?? row.meta ?? 0) : 0;
+                };
+                const metaTimeMetasPeriodo = (rows, ano, mesIni, mesFim) => {
+                    let total = 0;
+                    for (let m = mesIni; m <= mesFim; m++) total += metaTimeMetasMes(rows, ano, m);
+                    return total;
+                };
             function formatMonthKey(date) {
                 const meses = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
                 return `${meses[date.getMonth()]}/${date.getFullYear().toString().slice(-2)}`;
             }
-            const extrairCodigo = (str) => {
-                const match = String(str || '').match(/^(\d+)/);
-                return match ? match[1] : null;
-            };
+            const extrairCodigo = (str) => { const m = String(str ?? '').trim().match(/^(\d+)/); return m ? normalizarCodVendedor(m[1]) : null; };
             const nomeMesExtenso = (mesNum) => {
                 const meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro',
                     'Novembro', 'Dezembro'
@@ -1892,31 +1971,18 @@
 
             // ==================== DADOS DO DIMAS (metas) ====================
             function getFaturamentoTotalMes(ano, mes) {
-                let total = 0;
-                faturadosRaw.forEach(f => {
-                    const d = parseDataBR(f['Data']);
-                    if (d && d.getFullYear() === ano && d.getMonth() + 1 === mes) {
-                        const cod = f['Cod. Vendedor']?.trim();
-                        if (cod && cod !== '80') total += cleanNumber(f['Valor Mercadoria']);
-                    }
-                });
-                return total;
+                // Time completo: consolidado id10 (fallback id12), nunca somar as duas
+                // nem recalcular dos faturados crus (BD só tem vendedores atuais).
+                return faturadoTimeConsolidadoMes(metasVendRaw, ano, mes);
             }
 
             function getMetaEmpresaMes(ano, mes) {
-                // KPI mensal Centrobor: busca a meta na aba `metas`, usando Mês (YYYY-MM)
-                // e Meta (R$). Ex.: outubro/2026 = R$ 2.024.764,80.
-                const chaveMes = `${ano}-${String(mes).padStart(2, '0')}`;
-                const row = metasEmpresaRaw.find(m => String(m['Mês'] || '').trim() === chaveMes);
-                return cleanNumber(row?.['Meta (R$)']);
+                // Meta do time: aba `metas` (aceita Mês em ISO/BR/AAAA-MM).
+                return metaTimeMetasMes(metasEmpresaRaw, ano, mes);
             }
 
             function getMetaEmpresaAno(ano) {
-                // KPI anual Centrobor: soma todas as metas mensais da aba `metas` para o ano.
-                return metasEmpresaRaw.reduce((total, row) => {
-                    const mesAno = String(row['Mês'] || '').trim();
-                    return mesAno.startsWith(`${ano}-`) ? total + cleanNumber(row['Meta (R$)']) : total;
-                }, 0);
+                return metaTimeMetasPeriodo(metasEmpresaRaw, ano, 1, 12);
             }
 
             function getMetasDimas(ano, mes) {
@@ -1924,7 +1990,7 @@
                 // A meta do semestre e a meta anual de performance seguem o alvo de
                 // seis meses definido para esta página (6 x a meta mensal).
                 const row = metasDimasRaw.find(m =>
-                    String(m.id_vendedor || '').trim() === COD_DIMAS &&
+                    normalizarCodVendedor(m.id_vendedor) === COD_DIMAS &&
                     String(m.vendedor || '').trim().toLowerCase() === 'dimas'
                 ) || metasDimasRaw.find(m =>
                     String(m.vendedor || '').trim().toLowerCase() === 'dimas'
@@ -1956,24 +2022,20 @@
             const DIMAS_BANNER_KEY = 'radar_banners_conquistas_dimas_v1';
             const DIMAS_AWARD_TTL = 3 * 24 * 60 * 60 * 1000;
             function dimasMonthKey(row) {
-                const raw=String(row.mes_ano||row.Mês||row.mes||'').trim();
-                const iso=raw.match(/^(\d{4})-(\d{1,2})/); if(iso)return `${iso[1]}-${String(Number(iso[2])).padStart(2,'0')}`;
-                const d=parseDataBR(raw); if(d)return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-                const br=raw.match(/^(\d{1,2})\/(\d{4})$/); if(br)return `${br[2]}-${String(Number(br[1])).padStart(2,'0')}`;
-                return '';
+                return mesAnoKeyConsolidado(row) || '';
             }
             function dimasReadArray(key){try{const x=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(x)?x:[]}catch(_){return[]}}
             function dimasWriteArray(key,x){try{localStorage.setItem(key,JSON.stringify(x))}catch(e){console.warn('Não foi possível salvar conquistas locais',e)}}
             function dimasBuildAwards(){
                 const consolidated=Array.isArray(metasVendRaw)?metasVendRaw:[];
                 const byMonth=new Map();
-                consolidated.filter(r=>String(r.id_vendedor||'').trim()==='10'&&String(r.vendedor||'').toLowerCase().includes('dimas')).forEach(r=>{
+                consolidated.filter(r=>normalizarCodVendedor(r.id_vendedor)==='10'&&String(r.vendedor||'').toLowerCase().includes('dimas')).forEach(r=>{
                     const key=dimasMonthKey(r);if(!key)return;const meta=cleanNumber(r.meta_mensal),fat=String(r.faturado||'').trim()?cleanNumber(r.faturado):null;
                     const prev=byMonth.get(key)||{key,meta:0,fat:0,year:Number(key.slice(0,4)),month:Number(key.slice(5,7)),hasFat:false};
-                    prev.meta=meta;if(fat!==null){prev.fat=fat;prev.hasFat=true}byMonth.set(key,prev);
+                    prev.meta=Math.max(prev.meta,meta);if(fat!==null){prev.fat+=fat;prev.hasFat=true}byMonth.set(key,prev);
                 });
                 // JSON de faturados é a fonte de conferência quando o consolidado não tem faturado (ex.: meses futuros).
-                (Array.isArray(faturadosRaw)?faturadosRaw:[]).forEach(r=>{const d=parseDataBR(r.Data);if(!d)return;const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;const row=byMonth.get(key);if(row&&!row.hasFat){row.fat=(row.fat||0)+cleanNumber(r['Valor Mercadoria']);row.hasFat=true}});
+                (Array.isArray(faturadosRaw)?faturadosRaw:[]).forEach(r=>{const d=parseDataBR(r.Data);if(!d)return;const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;const row=byMonth.get(key);if(row&&!row.hasFat){row.fat=(row.fat||0)+cleanNumber(r['Valor Mercadoria'])}});
                 const rows=[...byMonth.values()].sort((a,b)=>a.key.localeCompare(b.key)).map(r=>({...r,earned:r.meta>0&&r.fat>=r.meta}));
                 const awards=[];const years=[...new Set(rows.map(r=>r.year))];
                 years.forEach(y=>{const yr=rows.filter(r=>r.year===y).sort((a,b)=>a.month-b.month);let streak=[];yr.forEach(r=>{if(r.earned){if(streak.length&&r.month!==streak[streak.length-1].month+1)streak=[];streak.push(r);awards.push({chave:`mensal_${r.key}`,nome:`Meta mensal · ${new Date(r.year,r.month-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}`,tipo:'MENSAL',year:r.year,month:r.month,meta:r.meta,realizado:r.fat,perc:r.meta?r.fat/r.meta*100:100,dataConquista:r.key});if(streak.length%3===0){const q=streak.slice(-3);awards.push({chave:`trinca_${y}_${r.month}`,nome:`Trinca de metas · ${r.year}`,tipo:'TRINCA',year:y,month:r.month,meta:q.reduce((a,x)=>a+x.meta,0),realizado:q.reduce((a,x)=>a+x.fat,0),perc:100,dataConquista:r.key})}if(streak.length%6===0){const q=streak.slice(-6);awards.push({chave:`seis_meses_${y}_${r.month}`,nome:`6 meses consecutivos · ${r.year}`,tipo:'SEIS MESES',year:y,month:r.month,meta:q.reduce((a,x)=>a+x.meta,0),realizado:q.reduce((a,x)=>a+x.fat,0),perc:100,dataConquista:r.key})}}else streak=[]});
@@ -2284,7 +2346,7 @@ document.getElementById('tool-meus-premios-dimas')?.addEventListener('click',e=>
 
             // ==================== METAS DIMAS ====================
             function renderMetasDimas(ano, mes) {
-                const metas = getMetasDimas(ano, mes);
+                const metas = { mensal: getMetaEmpresaMes(ano, mes), semestral: metaTimeMetasPeriodo(metasEmpresaRaw, ano, mes <= 6 ? 1 : 7, mes <= 6 ? 6 : 12), anual: getMetaEmpresaAno(ano) }; // cards = meta do time (aba metas), realizado = consolidado
                 const fatMes = getFaturamentoTotalMes(ano, mes);
                 const acumuladoAno = getAcumuladoRealEmpresa(ano, mes);
                 const acumuladoSem = getAcumuladoRealSemestre(ano, mes);
@@ -2437,7 +2499,7 @@ document.getElementById('tool-meus-premios-dimas')?.addEventListener('click',e=>
                     return d && d.getFullYear() === Number(ano) && d.getMonth() === Number(mes)-1;
                 });
                 const aprov = filterByMonth(aprovadosRaw, 'Data').sort((a, b) => (dataRegistro(b, 'Data') || 0) - (dataRegistro(a, 'Data') || 0));
-                const fat = filterByMonth(faturadosRaw.filter(f => { const cod = f['Cod. Vendedor']?.trim(); return cod && cod !== '80'; }), 'Data').sort((a, b) => (dataRegistro(b, 'Data') || 0) - (dataRegistro(a, 'Data') || 0));
+                const fat = filterByMonth(faturadosRaw.filter(f => { const cod = normalizarCodVendedor(f['Cod. Vendedor']); return cod && cod !== '80'; }), 'Data').sort((a, b) => (dataRegistro(b, 'Data') || 0) - (dataRegistro(a, 'Data') || 0));
                 const aprovFat = filterByMonth(aprovFatRaw, 'Data').sort((a, b) => (dataRegistro(b, 'Data') || 0) - (dataRegistro(a, 'Data') || 0));
                 const cot = filterByMonth(cotacoesRaw, 'Data Criação').sort((a, b) => (dataRegistro(b, 'Data Criação') || 0) - (dataRegistro(a, 'Data Criação') || 0));
 
@@ -2613,8 +2675,8 @@ document.getElementById('tool-meus-premios-dimas')?.addEventListener('click',e=>
                 const metasDimas=getMetasDimas(ano,mes);
                 const realizadoDimas=(Array.isArray(faturadosRaw)?faturadosRaw:[]).reduce((sum,r)=>{
                     const d=parseDataBR(r.Data||r.data||r['Data Faturamento']||r['Data Emissão']);
-                    const cod=String(r['Cod. Vendedor']??r.cod_vendedor??'').trim();
-                    return d&&d.getFullYear()===ano&&d.getMonth()+1===mes&&cod===String(COD_DIMAS)?sum+cleanNumber(r['Valor Mercadoria']):sum;
+                    const cod=normalizarCodVendedor(r['Cod. Vendedor'] ?? r.cod_vendedor);
+                    return d&&d.getFullYear()===ano&&d.getMonth()+1===mes&&cod==='2'?sum+cleanNumber(r['Valor Mercadoria']):sum;
                 },0);
                 addAchievement(`dimas_${ano}_${mes}`,'individual',`Meta individual Dimas · ${now.toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}`,metasDimas.mensal,realizadoDimas,'Meta mensal individual');
                 // Campanhas especiais atingidas pelo Dimas.
@@ -2893,7 +2955,7 @@ document.getElementById('tool-meus-premios-dimas')?.addEventListener('click',e=>
 .dimas-alert-award{display:flex;gap:12px;align-items:flex-start;padding:14px;margin:10px 0;border:1px solid #f0d98a;border-radius:14px;background:linear-gradient(120deg,#fffdf4,#fff6d9);cursor:pointer}.dimas-alert-award .dimas-alert-medal{width:42px;height:42px;flex:0 0 42px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(145deg,#ffe8a3,#d5a52e);color:#694b08;font-size:1.2rem}.dimas-alert-award strong{display:block;color:#172a45}.dimas-alert-award small{display:block;margin-top:4px;color:#65758a;line-height:1.45}
 </style>
 
-<script src="../../assets/banner-conquista.js?v=2" defer></script>
+<script src="../../assets/banner-conquista.js?v=3" defer></script>
 </body>
 </html><style id="dimas-notif-filter-buttons-polish">
 /* Botões de filtro do popup Alertas */

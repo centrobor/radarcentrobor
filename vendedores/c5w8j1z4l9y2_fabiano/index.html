@@ -1850,26 +1850,105 @@
 
             // ==================== UTILITÁRIOS ====================
             const cleanNumber = (v) => {
-                if (v === null || v === undefined || v === '') return 0;
-                if (typeof v === 'number') return v;
-                let str = String(v).replace(/[R\$\s]/g, '').replace(/\./g, '').replace(',', '.');
-                return parseFloat(str) || 0;
-            };
+                    if (v === null || v === undefined || v === '') return 0;
+                    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+                    // 'R$ 1.234,56' (BR) e '1234.56' (decimal) valem o mesmo; nunca 100x.
+                    let s = String(v).replace(/R\$/gi, '').replace(/[\s\u00A0\u202F]/g, '').trim();
+                    if (!s) return 0;
+                    if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+                    else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
+                    const n = Number(s);
+                    return Number.isFinite(n) ? n : (parseFloat(s) || 0);
+                };
+                const normalizarCodVendedor = (v) => {
+                    const s = String(v ?? '').trim();
+                    return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s;
+                };
             const formatarMoeda = (v) => 'R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
             const parseDataBR = (str) => {
-                if (!str) return null;
-                const p = String(str).split('/');
-                if (p.length === 3) return new Date(parseInt(p[2]), parseInt(p[1]) - 1, parseInt(p[0]));
-                return null;
-            };
+                    if (!str) return null;
+                    if (str instanceof Date) return isNaN(str.getTime()) ? null
+                        : new Date(str.getFullYear(), str.getMonth(), str.getDate());
+                    const value = String(str).trim();
+                    let m = value.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:[T ].*)?$/);
+                    if (m) { const d = new Date(+m[3], +m[2] - 1, +m[1]);
+                        return d.getFullYear() === +m[3] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[1] ? d : null; }
+                    m = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:T.*)?$/);
+                    if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3]);
+                        return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null; }
+                    m = value.match(/^(\d{4})-(\d{1,2})$/);
+                    if (m && +m[2] >= 1 && +m[2] <= 12) return new Date(+m[1], +m[2] - 1, 1);
+                    return null;
+                };
+                // Chave YYYY-MM de mes_ano/Mês em qualquer formato (BR, ISO, YYYY-MM, MM/YYYY).
+                const mesAnoKeyConsolidado = (row) => {
+                    const raw = row && typeof row === 'object'
+                        ? (row.mes_ano ?? row['Mês'] ?? row.mes ?? row.competencia ?? row.data ?? row.Data ?? '') : row;
+                    const d = parseDataBR(raw);
+                    if (d) return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+                    const m = String(raw || '').trim().match(/^(\d{1,2})[\/-](\d{4})$/);
+                    return m && +m[1] >= 1 && +m[1] <= 12 ? `${m[2]}-${String(+m[1]).padStart(2, '0')}` : null;
+                };
+                // Time/empresa: consolidado linha id 10 (fallback id 12; nunca somar as duas).
+                // Duplicatas da mesma linha/mês somam. Faturados crus não entram no KPI do time.
+                const faturadoTimeConsolidadoMes = (rows, ano, mes) => {
+                    const key = `${ano}-${String(mes).padStart(2, '0')}`;
+                    const soma = (id) => {
+                        let total = 0, tem = false;
+                        (Array.isArray(rows) ? rows : []).forEach(r => {
+                            if (normalizarCodVendedor(r?.id_vendedor ?? r?.codigo ?? r?.cod_vendedor) !== id) return;
+                            if (mesAnoKeyConsolidado(r) !== key) return;
+                            if (String(r.faturado ?? '').trim() === '') return;
+                            tem = true; total += cleanNumber(r.faturado);
+                        });
+                        return tem ? total : null;
+                    };
+                    const dimas = soma('10');
+                    if (dimas !== null) return dimas;
+                    const eduardo = soma('12');
+                    return eduardo !== null ? eduardo : 0;
+                };
+                const faturadoTimeConsolidadoPeriodo = (rows, ano, mesIni, mesFim) => {
+                    let total = 0;
+                    for (let m = mesIni; m <= mesFim; m++) total += faturadoTimeConsolidadoMes(rows, ano, m);
+                    return total;
+                };
+                // Individual no consolidado (duplicatas/categorias somam); null se não houver linha.
+                const faturadoConsolidadoVendedorMes = (rows, ano, mes, cod) => {
+                    const key = `${ano}-${String(mes).padStart(2, '0')}`, id = normalizarCodVendedor(cod);
+                    let total = 0, tem = false;
+                    (Array.isArray(rows) ? rows : []).forEach(r => {
+                        if (normalizarCodVendedor(r?.id_vendedor ?? r?.codigo ?? r?.cod_vendedor) !== id) return;
+                        if (mesAnoKeyConsolidado(r) !== key) return;
+                        if (String(r.faturado ?? '').trim() === '') return;
+                        tem = true; total += cleanNumber(r.faturado);
+                    });
+                    return tem ? total : null;
+                };
+                const faturadoConsolidadoVendedorPeriodo = (rows, ano, mesIni, mesFim, cod) => {
+                    let total = 0, tem = false;
+                    for (let m = mesIni; m <= mesFim; m++) {
+                        const v = faturadoConsolidadoVendedorMes(rows, ano, m, cod);
+                        if (v !== null) { tem = true; total += v; }
+                    }
+                    return tem ? total : null;
+                };
+                // Meta do time vem de metas (metas.json), não do consolidado.
+                const metaTimeMetasMes = (rows, ano, mes) => {
+                    const key = `${ano}-${String(mes).padStart(2, '0')}`;
+                    const row = (Array.isArray(rows) ? rows : []).find(r => mesAnoKeyConsolidado(r) === key);
+                    return row ? cleanNumber(row['Meta (R$)'] ?? row.meta_mensal ?? row.meta ?? 0) : 0;
+                };
+                const metaTimeMetasPeriodo = (rows, ano, mesIni, mesFim) => {
+                    let total = 0;
+                    for (let m = mesIni; m <= mesFim; m++) total += metaTimeMetasMes(rows, ano, m);
+                    return total;
+                };
             function formatMonthKey(date) {
                 const meses = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
                 return `${meses[date.getMonth()]}/${date.getFullYear().toString().slice(-2)}`;
             }
-            const extrairCodigo = (str) => {
-                const match = String(str || '').match(/^(\d+)/);
-                return match ? match[1] : null;
-            };
+            const extrairCodigo = (str) => { const m = String(str ?? '').trim().match(/^(\d+)/); return m ? normalizarCodVendedor(m[1]) : null; };
             const nomeMesExtenso = (mesNum) => {
                 const meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro',
                     'Novembro', 'Dezembro'
@@ -1942,31 +2021,18 @@
 
             // ==================== DADOS DO FABIANO (metas) ====================
             function getFaturamentoTotalMes(ano, mes) {
-                let total = 0;
-                faturadosRaw.forEach(f => {
-                    const d = parseDataBR(f['Data']);
-                    if (d && d.getFullYear() === ano && d.getMonth() + 1 === mes) {
-                        const cod = f['Cod. Vendedor']?.trim();
-                        if (cod && cod !== '80') total += cleanNumber(f['Valor Mercadoria']);
-                    }
-                });
-                return total;
+                // Time completo: consolidado id10 (fallback id12), nunca somar as duas
+                // nem recalcular dos faturados crus (BD só tem vendedores atuais).
+                return faturadoTimeConsolidadoMes(metasVendRaw, ano, mes);
             }
 
             function getMetaEmpresaMes(ano, mes) {
-                // KPI mensal Centrobor: busca a meta na aba `metas`, usando Mês (YYYY-MM)
-                // e Meta (R$). Ex.: outubro/2026 = R$ 2.024.764,80.
-                const chaveMes = `${ano}-${String(mes).padStart(2, '0')}`;
-                const row = metasEmpresaRaw.find(m => String(m['Mês'] || '').trim() === chaveMes);
-                return cleanNumber(row?.['Meta (R$)']);
+                // Meta do time: aba `metas` (aceita Mês em ISO/BR/AAAA-MM).
+                return metaTimeMetasMes(metasEmpresaRaw, ano, mes);
             }
 
             function getMetaEmpresaAno(ano) {
-                // KPI anual Centrobor: soma todas as metas mensais da aba `metas` para o ano.
-                return metasEmpresaRaw.reduce((total, row) => {
-                    const mesAno = String(row['Mês'] || '').trim();
-                    return mesAno.startsWith(`${ano}-`) ? total + cleanNumber(row['Meta (R$)']) : total;
-                }, 0);
+                return metaTimeMetasPeriodo(metasEmpresaRaw, ano, 1, 12);
             }
 
             function getMetasFabiano(ano, mes) {
@@ -1974,7 +2040,7 @@
                 // A meta do semestre e a meta anual de performance seguem o alvo de
                 // seis meses definido para esta página (6 x a meta mensal).
                 const row = metasFabianoRaw.find(m =>
-                    String(m.id_vendedor || '').trim() === COD_FABIANO &&
+                    normalizarCodVendedor(m.id_vendedor) === COD_FABIANO &&
                     String(m.vendedor || '').trim().toLowerCase() === 'fabiano'
                 ) || metasFabianoRaw.find(m =>
                     String(m.vendedor || '').trim().toLowerCase() === 'fabiano'
@@ -2006,11 +2072,7 @@
             const FABIANO_BANNER_KEY = 'radar_banners_conquistas_fabiano_v1';
             const FABIANO_AWARD_TTL = 3 * 24 * 60 * 60 * 1000;
             function fabianoMonthKey(row) {
-                const raw=String(row.mes_ano||row.Mês||row.mes||'').trim();
-                const iso=raw.match(/^(\d{4})-(\d{1,2})/); if(iso)return `${iso[1]}-${String(Number(iso[2])).padStart(2,'0')}`;
-                const d=parseDataBR(raw); if(d)return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-                const br=raw.match(/^(\d{1,2})\/(\d{4})$/); if(br)return `${br[2]}-${String(Number(br[1])).padStart(2,'0')}`;
-                return '';
+                return mesAnoKeyConsolidado(row) || '';
             }
             function fabianoReadArray(key){try{const x=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(x)?x:[]}catch(_){return[]}}
             function fabianoWriteArray(key,x){try{localStorage.setItem(key,JSON.stringify(x))}catch(e){console.warn('Não foi possível salvar conquistas locais',e)}}
@@ -2021,18 +2083,18 @@
                 const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
                 const byMonth=new Map();
                 consolidated.forEach(r=>{
-                    const code=String(r.id_vendedor||r.codigo||'').trim();
+                    const code=normalizarCodVendedor(r.id_vendedor ?? r.codigo);
                     const vendor=norm(r.vendedor||r.nome_vendedor||'');
                     if(code!=='24'||!vendor.includes('fabiano'))return;
                     const key=fabianoMonthKey(r);if(!key)return;
-                    const isSinc=/sinc|polias|esp\./.test(vendor),isLav=/lavand/.test(vendor);
+                    const isLav=/lavand/.test(vendor),isSinc=!isLav&&/sinc|polias|esp\./.test(vendor);
                     if(!isSinc&&!isLav)return;
                     const meta=cleanNumber(r.meta_mensal)||(isSinc?207000:151000);
                     const fatRaw=String(r.faturado??'').trim();
                     const fat=fatRaw?cleanNumber(r.faturado):null;
                     const row=byMonth.get(key)||{key,year:Number(key.slice(0,4)),month:Number(key.slice(5,7)),sincMeta:207000,sincFat:null,lavMeta:151000,lavFat:null};
-                    if(isSinc){row.sincMeta=meta;if(fat!==null)row.sincFat=fat;}
-                    if(isLav){row.lavMeta=meta;if(fat!==null)row.lavFat=fat;}
+                    if(isSinc){row.sincMeta=Math.max(row.sincMeta,meta);if(fat!==null)row.sincFat=(row.sincFat||0)+fat;}
+                    if(isLav){row.lavMeta=Math.max(row.lavMeta,meta);if(fat!==null)row.lavFat=(row.lavFat||0)+fat;}
                     byMonth.set(key,row);
                 });
                 const rows=[...byMonth.values()].sort((a,b)=>a.key.localeCompare(b.key)).map(r=>({...r,
@@ -2368,21 +2430,27 @@ document.getElementById('tool-meus-premios-fabiano')?.addEventListener('click',e
             function renderMetasCategoriaFabiano(ano, mes) {
                 const norm = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
                 const num = v => cleanNumber(v);
+                const chaveMes = `${ano}-${String(mes).padStart(2, '0')}`;
                 const rows = (Array.isArray(metasVendRaw) ? metasVendRaw : []).filter(r => {
-                    const d = parseDataBR(r.mes_ano || r.mes || r.data);
                     const vendedor = norm(r.vendedor || r.nome_vendedor || '');
-                    return d && d.getFullYear() === ano && d.getMonth()+1 === mes &&
-                        String(r.id_vendedor || r.codigo || '').trim() === COD_FABIANO &&
+                    return fabianoMonthKey(r) === chaveMes &&
+                        normalizarCodVendedor(r.id_vendedor ?? r.codigo) === COD_FABIANO &&
                         vendedor.includes('fabiano');
                 });
-                const findCategory = pattern => rows.find(r => pattern.test(norm(r.vendedor || r.nome_vendedor || '')));
-                const sincRow = findCategory(/sinc|polias|esp\./);
-                const lavRow = findCategory(/lavand/);
+                // Duplicatas da mesma categoria: faturado soma, meta não dobra (máximo).
+                const aggCategory = pattern => {
+                    const cat = rows.filter(r => pattern.test(norm(r.vendedor || r.nome_vendedor || '')));
+                    if (!cat.length) return null;
+                    return {
+                        meta: Math.max(...cat.map(r => num(r.meta_mensal))),
+                        fat: cat.reduce((sum, r) => sum + (String(r.faturado ?? '').trim() ? num(r.faturado) : 0), 0)
+                    };
+                };
+                const sincRow = aggCategory(/^(?!.*lavand).*(?:sinc|polias|esp\.)/);
+                const lavRow = aggCategory(/lavand/);
                 const update = (prefix, row, fallbackMeta, fallbackPlus) => {
-                    // O consolidado já entrega o faturamento por categoria; não somar novamente
-                    // o faturamento total do vendedor nem inferir categoria a partir da descrição do produto.
-                    const meta = row ? num(row.meta_mensal) : fallbackMeta;
-                    const fat = row && String(row.faturado || '').trim() ? num(row.faturado) : 0;
+                    const meta = row && row.meta > 0 ? row.meta : fallbackMeta;
+                    const fat = row ? row.fat : 0;
                     const plus = meta * 1.10;
                     const pct = meta ? fat / meta * 100 : 0;
                     const capped = Math.min(100, Math.max(0, pct));
@@ -2395,7 +2463,6 @@ document.getElementById('tool-meus-premios-fabiano')?.addEventListener('click',e
                     set(`fabiano-${prefix}-falta`, formatarMoeda(Math.max(0, meta-fat)));
                     set(`fabiano-${prefix}-plus-falta`, formatarMoeda(Math.max(0, plus-fat)));
                     set(`fabiano-${prefix}-status`, pct >= 100 ? 'Atingida' : pct >= 70 ? 'No ritmo' : 'Em progresso');
-                    // Atualiza também os números de meta caso a planilha consolidada mude.
                     set(`fabiano-${prefix}-meta`, formatarMoeda(meta));
                     set(`fabiano-${prefix}-plus`, formatarMoeda(plus));
                 };
@@ -2511,7 +2578,7 @@ document.getElementById('tool-meus-premios-fabiano')?.addEventListener('click',e
                     return d && d.getFullYear() === Number(ano) && d.getMonth() === Number(mes)-1;
                 });
                 const aprov = filterByMonth(aprovadosRaw, 'Data').sort((a, b) => (dataRegistro(b, 'Data') || 0) - (dataRegistro(a, 'Data') || 0));
-                const fat = filterByMonth(faturadosRaw.filter(f => { const cod = f['Cod. Vendedor']?.trim(); return cod && cod !== '80'; }), 'Data').sort((a, b) => (dataRegistro(b, 'Data') || 0) - (dataRegistro(a, 'Data') || 0));
+                const fat = filterByMonth(faturadosRaw.filter(f => { const cod = normalizarCodVendedor(f['Cod. Vendedor']); return cod && cod !== '80'; }), 'Data').sort((a, b) => (dataRegistro(b, 'Data') || 0) - (dataRegistro(a, 'Data') || 0));
                 const aprovFat = filterByMonth(aprovFatRaw, 'Data').sort((a, b) => (dataRegistro(b, 'Data') || 0) - (dataRegistro(a, 'Data') || 0));
                 const cot = filterByMonth(cotacoesRaw, 'Data Criação').sort((a, b) => (dataRegistro(b, 'Data Criação') || 0) - (dataRegistro(a, 'Data Criação') || 0));
 
@@ -2687,7 +2754,7 @@ document.getElementById('tool-meus-premios-fabiano')?.addEventListener('click',e
                 const metasFabiano=getMetasFabiano(ano,mes);
                 const realizadoFabiano=(Array.isArray(faturadosRaw)?faturadosRaw:[]).reduce((sum,r)=>{
                     const d=parseDataBR(r.Data||r.data||r['Data Faturamento']||r['Data Emissão']);
-                    const cod=String(r['Cod. Vendedor']??r.cod_vendedor??'').trim();
+                    const cod=normalizarCodVendedor(r['Cod. Vendedor'] ?? r.cod_vendedor);
                     return d&&d.getFullYear()===ano&&d.getMonth()+1===mes&&cod===String(COD_FABIANO)?sum+cleanNumber(r['Valor Mercadoria']):sum;
                 },0);
                 addAchievement(`fabiano_${ano}_${mes}`,'individual',`Meta individual Fabiano · ${now.toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}`,metasFabiano.mensal,realizadoFabiano,'Meta mensal individual');
@@ -2967,7 +3034,7 @@ document.getElementById('tool-meus-premios-fabiano')?.addEventListener('click',e
 .fabiano-alert-award{display:flex;gap:12px;align-items:flex-start;padding:14px;margin:10px 0;border:1px solid #f0d98a;border-radius:14px;background:linear-gradient(120deg,#fffdf4,#fff6d9);cursor:pointer}.fabiano-alert-award .fabiano-alert-medal{width:42px;height:42px;flex:0 0 42px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(145deg,#ffe8a3,#d5a52e);color:#694b08;font-size:1.2rem}.fabiano-alert-award strong{display:block;color:#172a45}.fabiano-alert-award small{display:block;margin-top:4px;color:#65758a;line-height:1.45}
 </style>
 
-<script src="../../assets/banner-conquista.js?v=2" defer></script>
+<script src="../../assets/banner-conquista.js?v=3" defer></script>
 </body>
 </html><style id="fabiano-notif-filter-buttons-polish">
 /* Botões de filtro do popup Alertas */

@@ -20,17 +20,25 @@
 
   function parseValor(v) {
     if (typeof v === 'number') return v;
-    var s = String(v == null ? '' : v).replace(/[R$\s ]/g, '');
+    var s = String(v == null ? '' : v).replace(/[R$\s\u00a0\u202f]/g, '');
     if (!s) return 0;
     if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');
+    else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, ''); // milhar sem decimal
     var n = Number(s);
     return isFinite(n) ? n : 0;
   }
+  function normId(v) {
+    var id = String(v == null ? '' : v).trim();
+    return /^\d+$/.test(id) ? (id.replace(/^0+/, '') || '0') : id;
+  }
   function parseMesAno(v) {
-    var m = String(v || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    var raw = String(v || '').trim();
+    var m = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
     if (m) return { mes: +m[2], ano: +m[3] };
-    m = String(v || '').match(/(\d{4})-(\d{1,2})/);
+    m = raw.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?(?:T.*)?$/);
     if (m) return { mes: +m[2], ano: +m[1] };
+    m = raw.match(/^(\d{1,2})\/(\d{4})$/);
+    if (m) return { mes: +m[1], ano: +m[2] };
     return null;
   }
   var MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho',
@@ -43,12 +51,18 @@
       return p && p.ano === ano && p.mes === mes;
     });
     var slides = [];
-    // Time (Eduardo/Dimas = meta geral): uma linha só, sem duplicar.
-    var time = doMes.filter(function (r) {
-      return ['10', '12'].indexOf(String(r.id_vendedor || '').trim()) >= 0;
-    })[0];
+    // Time (Eduardo/Dimas = meta geral): prefere id10, fallback id12,
+    // nunca somar as duas; duplicatas da mesma linha somam o faturado.
+    var linhasTime = { '10': [], '12': [] };
+    doMes.forEach(function (r) {
+      var id = normId(r.id_vendedor);
+      if (linhasTime[id]) linhasTime[id].push(r);
+    });
+    var timeId = linhasTime['10'].length ? '10' : (linhasTime['12'].length ? '12' : null);
+    var time = timeId ? linhasTime[timeId][0] : null;
     if (time) {
-      var metaTime = parseValor(time.meta_mensal), fatTime = parseValor(time.faturado);
+      var metaTime = Math.max.apply(null, linhasTime[timeId].map(function (r) { return parseValor(r.meta_mensal); }));
+      var fatTime = linhasTime[timeId].reduce(function (sum, r) { return sum + parseValor(r.faturado); }, 0);
       if (metaTime > 0 && fatTime >= metaTime) {
         slides.push({ tipo: 'time', icone: 'trofeu',
           eyebrow: 'Meta do time · ' + MESES[mes - 1] + ' de ' + ano,
@@ -57,12 +71,12 @@
           percentual: fatTime / metaTime * 100 });
       }
       // Meta anual do time: soma do ano na mesma linha (sem dobrar Edu+Dimas).
-      var metaAnual = parseValor(time.meta_anual);
-      var fatAno = (rows || []).filter(function (r) {
+      var linhasAno = (rows || []).filter(function (r) {
         var p = parseMesAno(r && r.mes_ano);
-        return p && p.ano === ano &&
-          String(r.id_vendedor || '').trim() === String(time.id_vendedor).trim();
-      }).reduce(function (s, r) { return s + parseValor(r.faturado); }, 0);
+        return p && p.ano === ano && normId(r.id_vendedor) === timeId;
+      });
+      var metaAnual = linhasAno.reduce(function (mx, r) { return Math.max(mx, parseValor(r.meta_anual)); }, 0);
+      var fatAno = linhasAno.reduce(function (s, r) { return s + parseValor(r.faturado); }, 0);
       if (metaAnual > 0 && fatAno >= metaAnual) {
         slides.push({ tipo: 'time', icone: 'trofeu',
           eyebrow: 'Meta anual do time · ' + ano,
@@ -72,22 +86,24 @@
       }
     }
     // Individuais (Fabiano: só as duas categorias juntas).
+    // Duplicatas da mesma categoria: faturado soma, meta não dobra.
     var porVendedor = {};
     doMes.forEach(function (r) {
-      var id = String(r.id_vendedor || '').trim();
+      var id = normId(r.id_vendedor);
       if (!id || id === '10' || id === '12' || id === '1' || id === '80') return;
-      (porVendedor[id] = porVendedor[id] || []).push(r);
+      var nome = String(r.vendedor || '').trim();
+      var cats = porVendedor[id] = porVendedor[id] || {};
+      var cat = cats[nome] = cats[nome] || { nome: nome, meta: 0, fat: 0 };
+      cat.meta = Math.max(cat.meta, parseValor(r.meta_mensal));
+      cat.fat += parseValor(r.faturado);
     });
     Object.keys(porVendedor).forEach(function (id) {
-      var linhas = porVendedor[id];
-      var todas = linhas.every(function (r) {
-        var meta = parseValor(r.meta_mensal);
-        return meta > 0 && parseValor(r.faturado) >= meta;
-      });
+      var linhas = Object.keys(porVendedor[id]).map(function (k) { return porVendedor[id][k]; });
+      var todas = linhas.every(function (r) { return r.meta > 0 && r.fat >= r.meta; });
       if (!todas) return;
-      var meta = linhas.reduce(function (s, r) { return s + parseValor(r.meta_mensal); }, 0);
-      var fat = linhas.reduce(function (s, r) { return s + parseValor(r.faturado); }, 0);
-      var nome = String(linhas[0].vendedor || '').split(' - ')[0].trim();
+      var meta = linhas.reduce(function (s, r) { return s + r.meta; }, 0);
+      var fat = linhas.reduce(function (s, r) { return s + r.fat; }, 0);
+      var nome = String(linhas[0].nome || '').split(' - ')[0].trim();
       if (!nome) return;
       slides.push({ tipo: 'medalha', icone: 'medalha', vendedorId: id, vendedorNome: nome,
         eyebrow: 'Meta mensal batida · ' + MESES[mes - 1] + ' de ' + ano,
@@ -129,10 +145,13 @@
     return slides;
   }
   function parseData(v) {
-    var m = String(v || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    var raw = String(v || '').trim();
+    var m = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
     if (m) return new Date(+m[3], +m[2] - 1, +m[1], 23, 59, 59);
-    m = String(v || '').match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    m = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:T.*)?$/);
     if (m) return new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59);
+    m = raw.match(/^(\d{4})-(\d{1,2})$/);
+    if (m) return new Date(+m[1], +m[2], 0, 23, 59, 59);
     return null;
   }
 

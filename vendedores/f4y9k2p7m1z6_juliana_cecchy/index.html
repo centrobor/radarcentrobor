@@ -1179,16 +1179,6 @@
         metasGlobais: BASE_DADOS + 'metas.json',
         aprovados: BASE_DADOS + 'aprovados.json',
         faturados: BASE_DADOS + 'faturados_juliana.json',
-        // Fontes individuais usadas exclusivamente para calcular o KPI global da equipe.
-        faturadosTime: [
-            BASE_DADOS + 'faturados_fabio.json',
-            BASE_DADOS + 'faturados_matheus.json',
-            BASE_DADOS + 'faturados_lorena.json',
-            BASE_DADOS + 'faturados_cesar.json',
-            BASE_DADOS + 'faturados_juliana.json',
-            BASE_DADOS + 'faturados_valeria.json',
-            BASE_DADOS + 'faturados_luan.json'
-        ],
         aprovadosfaturados: BASE_DADOS + 'aprovadosfaturados.json',
         carteira: BASE_DADOS + 'carteiraclientes.json',
         cotacoes: BASE_DADOS + 'cotacoes.json',
@@ -1234,11 +1224,21 @@
     }
 
     const cleanNumber = (v) => {
-        if (v === null || v === undefined || v === '') return 0;
-        if (typeof v === 'number') return v;
-        return parseFloat(String(v).replace(/[R\$\s]/g, '').replace(/\./g, '').replace(',', '.')) || 0;
-    };
-    const extrairCodigo = (str) => { const m = String(str||'').match(/^(\d+)/); return m ? m[1] : null; };
+            if (v === null || v === undefined || v === '') return 0;
+            if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+            // 'R$ 1.234,56' (BR) e '1234.56' (decimal) valem o mesmo; nunca 100x.
+            let s = String(v).replace(/R\$/gi, '').replace(/[\s\u00A0\u202F]/g, '').trim();
+            if (!s) return 0;
+            if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+            else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
+            const n = Number(s);
+            return Number.isFinite(n) ? n : (parseFloat(s) || 0);
+        };
+        const normalizarCodVendedor = (v) => {
+            const s = String(v ?? '').trim();
+            return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s;
+        };
+    const extrairCodigo = (str) => { const m = String(str ?? '').trim().match(/^(\d+)/); return m ? normalizarCodVendedor(m[1]) : null; };
     const formatarMoeda = (v) => 'R$ ' + (Math.round(v*100)/100).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
     const formatarData = (d) => d ? d.toLocaleDateString('pt-BR') : '';
     const formatMonthKey = (date) => {
@@ -1246,11 +1246,84 @@
         return `${meses[date.getMonth()]}/${date.getFullYear().toString().slice(-2)}`;
     };
     const parseDataBR = (str) => {
-        if (!str) return null;
-        const partes = String(str).split(' ')[0].split('/');
-        if (partes.length===3) { const d = new Date(partes[2], partes[1]-1, partes[0]); return isNaN(d.getTime()) ? null : d; }
-        return null;
-    };
+            if (!str) return null;
+            if (str instanceof Date) return isNaN(str.getTime()) ? null
+                : new Date(str.getFullYear(), str.getMonth(), str.getDate());
+            const value = String(str).trim();
+            let m = value.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:[T ].*)?$/);
+            if (m) { const d = new Date(+m[3], +m[2] - 1, +m[1]);
+                return d.getFullYear() === +m[3] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[1] ? d : null; }
+            m = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:T.*)?$/);
+            if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3]);
+                return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null; }
+            m = value.match(/^(\d{4})-(\d{1,2})$/);
+            if (m && +m[2] >= 1 && +m[2] <= 12) return new Date(+m[1], +m[2] - 1, 1);
+            return null;
+        };
+        // Chave YYYY-MM de mes_ano/Mês em qualquer formato (BR, ISO, YYYY-MM, MM/YYYY).
+        const mesAnoKeyConsolidado = (row) => {
+            const raw = row && typeof row === 'object'
+                ? (row.mes_ano ?? row['Mês'] ?? row.mes ?? row.competencia ?? row.data ?? row.Data ?? '') : row;
+            const d = parseDataBR(raw);
+            if (d) return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            const m = String(raw || '').trim().match(/^(\d{1,2})[\/-](\d{4})$/);
+            return m && +m[1] >= 1 && +m[1] <= 12 ? `${m[2]}-${String(+m[1]).padStart(2, '0')}` : null;
+        };
+        // Time/empresa: consolidado linha id 10 (fallback id 12; nunca somar as duas).
+        // Duplicatas da mesma linha/mês somam. Faturados crus não entram no KPI do time.
+        const faturadoTimeConsolidadoMes = (rows, ano, mes) => {
+            const key = `${ano}-${String(mes).padStart(2, '0')}`;
+            const soma = (id) => {
+                let total = 0, tem = false;
+                (Array.isArray(rows) ? rows : []).forEach(r => {
+                    if (normalizarCodVendedor(r?.id_vendedor ?? r?.codigo ?? r?.cod_vendedor) !== id) return;
+                    if (mesAnoKeyConsolidado(r) !== key) return;
+                    if (String(r.faturado ?? '').trim() === '') return;
+                    tem = true; total += cleanNumber(r.faturado);
+                });
+                return tem ? total : null;
+            };
+            const dimas = soma('10');
+            if (dimas !== null) return dimas;
+            const eduardo = soma('12');
+            return eduardo !== null ? eduardo : 0;
+        };
+        const faturadoTimeConsolidadoPeriodo = (rows, ano, mesIni, mesFim) => {
+            let total = 0;
+            for (let m = mesIni; m <= mesFim; m++) total += faturadoTimeConsolidadoMes(rows, ano, m);
+            return total;
+        };
+        // Individual no consolidado (duplicatas/categorias somam); null se não houver linha.
+        const faturadoConsolidadoVendedorMes = (rows, ano, mes, cod) => {
+            const key = `${ano}-${String(mes).padStart(2, '0')}`, id = normalizarCodVendedor(cod);
+            let total = 0, tem = false;
+            (Array.isArray(rows) ? rows : []).forEach(r => {
+                if (normalizarCodVendedor(r?.id_vendedor ?? r?.codigo ?? r?.cod_vendedor) !== id) return;
+                if (mesAnoKeyConsolidado(r) !== key) return;
+                if (String(r.faturado ?? '').trim() === '') return;
+                tem = true; total += cleanNumber(r.faturado);
+            });
+            return tem ? total : null;
+        };
+        const faturadoConsolidadoVendedorPeriodo = (rows, ano, mesIni, mesFim, cod) => {
+            let total = 0, tem = false;
+            for (let m = mesIni; m <= mesFim; m++) {
+                const v = faturadoConsolidadoVendedorMes(rows, ano, m, cod);
+                if (v !== null) { tem = true; total += v; }
+            }
+            return tem ? total : null;
+        };
+        // Meta do time vem de metas (metas.json), não do consolidado.
+        const metaTimeMetasMes = (rows, ano, mes) => {
+            const key = `${ano}-${String(mes).padStart(2, '0')}`;
+            const row = (Array.isArray(rows) ? rows : []).find(r => mesAnoKeyConsolidado(r) === key);
+            return row ? cleanNumber(row['Meta (R$)'] ?? row.meta_mensal ?? row.meta ?? 0) : 0;
+        };
+        const metaTimeMetasPeriodo = (rows, ano, mesIni, mesFim) => {
+            let total = 0;
+            for (let m = mesIni; m <= mesFim; m++) total += metaTimeMetasMes(rows, ano, m);
+            return total;
+        };
     const isBusinessDay = (d) => d.getDay()!==0 && d.getDay()!==6;
     const businessDaysBetween = (s,e) => { let c=0, cur=new Date(s); cur.setHours(0,0,0,0); const end=new Date(e); end.setHours(23,59,59,999); while(cur<=end){ if(isBusinessDay(cur)) c++; cur.setDate(cur.getDate()+1); } return c; };
     const firstBusinessDayOfMonth = (y,m) => { let d=new Date(y,m,1); while(!isBusinessDay(d)) d.setDate(d.getDate()+1); return new Date(d); };
@@ -1850,15 +1923,14 @@
       body.innerHTML='<div class="awards-hero"><button id="fechar-meus-premios-ju" aria-label="Fechar" style="position:absolute;right:16px;top:14px;background:#dc2626;color:white;border:2px solid white;border-radius:50%;width:40px;height:40px;font-size:25px;line-height:1;cursor:pointer">×</button><div class="awards-hero-mark"><i class="fas fa-trophy"></i></div><h2>Meus Prêmios</h2><p>Sua coleção de medalhas e troféus comerciais, inspirada nos quadros de conquistas dos consoles.</p></div><div class="awards-content"><div class="awards-empty"><i class="fas fa-spinner fa-spin"></i> Carregando conquistas…</div></div>';
       document.getElementById('fechar-meus-premios-ju').onclick=()=>modal.classList.remove('active');
       let rows=[]; try { rows=await carregarJSON(BASES.metasConsolidadas); } catch(e) { rows=[]; }
-      const mine=(Array.isArray(rows)?rows:[]).filter(r=>String(r.id_vendedor||'').trim()==='20' && /juliana/i.test(String(r.vendedor||'')));
-      const months=new Map(); mine.forEach(r=>{let raw=String(r.mes_ano||r.mes||r.competencia||'');let m=raw.match(/^(\d{4})-(\d{1,2})/)||raw.match(/(\d{1,2})\/(\d{4})/);if(!m)return;let key=m[0].includes('/')?`${m[2]}-${m[1].padStart(2,'0')}`:`${m[1]}-${m[2].padStart(2,'0')}`;months.set(key,{key,year:+key.slice(0,4),month:+key.slice(5,7),meta:cleanNumber(r.meta_mensal),fat:cleanNumber(r.faturado)});});
+      const mine=(Array.isArray(rows)?rows:[]).filter(r=>normalizarCodVendedor(r.id_vendedor)==='20' && /juliana/i.test(String(r.vendedor||'')));
+      const months=new Map(); mine.forEach(r=>{const key=mesAnoKeyConsolidado(r);if(!key)return;const o=months.get(key)||{key,year:+key.slice(0,4),month:+key.slice(5,7),meta:0,fat:0};o.meta=Math.max(o.meta,cleanNumber(r.meta_mensal));o.fat+=cleanNumber(r.faturado);months.set(key,o);});
       const all=[...months.values()].sort((a,b)=>a.key.localeCompare(b.key));
-      // Metas coletivas: cruza metas globais com o faturamento somado dos JSONs de toda a equipe.
-      let teamMetaRows=[], teamFatRows=[];
-      try { [teamMetaRows,teamFatRows]=await Promise.all([carregarJSON(BASES.metasGlobais).catch(()=>[]),Promise.all((BASES.faturadosTime||[]).map(u=>carregarJSON(u).catch(()=>[])))]); } catch(e) {}
+      // Metas coletivas: faturado do time no consolidado (id 10, fallback id 12), meta de metas.json.
+      let teamMetaRows=[];
+      try { teamMetaRows=await carregarJSON(BASES.metasGlobais).catch(()=>[]); } catch(e) {}
       const teamMap=new Map();
-      (Array.isArray(teamMetaRows)?teamMetaRows:[]).forEach(r=>{const raw=String(r['Mês']||r.mes_ano||r.mes||'').trim();const m=raw.match(/^(\d{4})-(\d{1,2})/);if(!m)return;const key=`${m[1]}-${String(m[2]).padStart(2,'0')}`;teamMap.set(key,{key,year:+m[1],month:+m[2],meta:cleanNumber(r['Meta (R$)']??r.meta_mensal??r.meta??0),fat:0});});
-      (Array.isArray(teamFatRows)?teamFatRows.flat():[]).forEach(r=>{const d=parseDataBR(r['Data']||r.data||r.data_venda);if(!d)return;const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;const row=teamMap.get(key)||{key,year:d.getFullYear(),month:d.getMonth()+1,meta:0,fat:0};row.fat+=cleanNumber(r['Valor Mercadoria']??r.valor_mercadoria??r.valor??0);teamMap.set(key,row);});
+      (Array.isArray(teamMetaRows)?teamMetaRows:[]).forEach(r=>{const key=mesAnoKeyConsolidado(r);if(!key)return;const year=+key.slice(0,4),month=+key.slice(5,7);teamMap.set(key,{key,year,month,meta:cleanNumber(r['Meta (R$)']??r.meta_mensal??r.meta??0),fat:faturadoTimeConsolidadoMes(rows,year,month)});});
       const teamAwards=[...teamMap.values()].filter(r=>r.key==='2026-01'||(r.meta>0&&r.fat>=r.meta)).map(r=>({key:`time-${r.key}`,year:r.year,month:r.month,meta:r.meta,fat:r.fat,tier:'team',name:`Meta do Time · ${new Date(r.year,r.month-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}`,excecao:r.key==='2026-01'}));
       const earned=all.filter(r=>r.meta>0&&r.fat>=r.meta).map(r=>({...r,name:`Meta mensal · ${new Date(r.year,r.month-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}`,tier:'bronze'}));
       const trophies=[]; const byYear={}; all.forEach(r=>(byYear[r.year]??=[]).push(r)); Object.entries(byYear).forEach(([year,arr])=>{let streak=[];arr.sort((a,b)=>a.month-b.month).forEach(r=>{if(r.meta>0&&r.fat>=r.meta){streak.push(r);if(streak.length%3===0)trophies.push({key:`trinca-${year}-${r.month}`,name:`Trinca · ${year}`,year:+year,month:r.month,meta:streak.slice(-3).reduce((s,x)=>s+x.meta,0),fat:streak.slice(-3).reduce((s,x)=>s+x.fat,0),tier:'silver'});}else streak=[];});});
@@ -2002,34 +2074,26 @@
     }
 
     async function renderAll(selectedMonth) {
-        const [metaRawArr, metasGlobais, aprovRaw, fatRaw, aprovFatRaw, carteiraRaw, cotRaw, faturadosTimePorVendedor] = await Promise.all([
+        const [metaRawArr, metasGlobais, aprovRaw, fatRaw, aprovFatRaw, carteiraRaw, cotRaw, consolidadoRaw] = await Promise.all([
             carregarJSON(BASES.meta), carregarJSON(BASES.metasGlobais), carregarJSON(BASES.aprovados),
             carregarJSON(BASES.faturados), carregarJSON(BASES.aprovadosfaturados),
             carregarJSON(BASES.carteira), carregarJSON(BASES.cotacoes),
-            Promise.all(BASES.faturadosTime.map(url => carregarJSON(url)))
+            carregarJSON(BASES.metasConsolidadas).catch(() => [])
         ]);
-        // O KPI Meta do Time soma os faturamentos de todos os vendedores cadastrados,
-        // enquanto os demais KPIs e tabelas do vendedor continuam usando apenas seu JSON individual.
-        const fatTimeRaw = faturadosTimePorVendedor.flat();
+        // KPI Meta do Time: consolidado (linha id 10, fallback id 12), nunca a soma
+        // dos faturados crus/sintéticos. Demais KPIs/tabelas: só o próprio vendedor.
 
-        const metaArr = metaRawArr.filter(m => String(m.id_vendedor||'').trim() === codVendedor);
+        const metaArr = metaRawArr.filter(m => normalizarCodVendedor(m.id_vendedor) === normalizarCodVendedor(codVendedor));
         const meta = metaArr.length>0 ? metaArr[0] : {};
 
-        let metaTimeMensal = 0;
-        if (selectedMonth) {
-            const [mesAbrev, anoShort] = selectedMonth.split('/');
-            const mesesMap = {jan:'01',fev:'02',mar:'03',abr:'04',mai:'05',jun:'06',jul:'07',ago:'08',set:'09',out:'10',nov:'11',dez:'12'};
-            const mesNum = mesesMap[mesAbrev];
-            if (mesNum && anoShort) {
-                const chave = `20${anoShort}-${mesNum}`;
-                const metaEntry = metasGlobais.find(m => m['Mês'] === chave);
-                if (metaEntry) metaTimeMensal = cleanNumber(metaEntry['Meta (R$)']);
-            }
-        }
+        const mesesAbrevMap = {jan:1,fev:2,mar:3,abr:4,mai:5,jun:6,jul:7,ago:8,set:9,out:10,nov:11,dez:12};
+        const [mesAbrevSel, anoShortSel] = String(selectedMonth || formatMonthKey(new Date())).split('/');
+        const anoSel = 2000 + parseInt(anoShortSel), mesSel = mesesAbrevMap[mesAbrevSel] || (new Date().getMonth() + 1);
+        const metaTimeMensal = metaTimeMetasMes(metasGlobais, anoSel, mesSel);
 
         const filtrarPorNome = (lista, campo) => lista.filter(i => removeAcentos(String(i[campo]||'').toLowerCase()).includes(removeAcentos(nomeVendedor.toLowerCase())));
-        const filtrarPorCod = (lista, campo) => lista.filter(i => String(i[campo]||'').trim() === codVendedor);
-        const filtrarPorCodExtraido = (lista, campo) => lista.filter(i => extrairCodigo(i[campo]) === codVendedor);
+        const filtrarPorCod = (lista, campo) => lista.filter(i => normalizarCodVendedor(i[campo]) === normalizarCodVendedor(codVendedor));
+        const filtrarPorCodExtraido = (lista, campo) => lista.filter(i => extrairCodigo(i[campo]) === normalizarCodVendedor(codVendedor));
 
         const aprovFull = filtrarPorNome(aprovRaw, 'Vendedor');
         const fatFull = filtrarPorCod(fatRaw, 'Cod. Vendedor');
@@ -2055,12 +2119,7 @@
         const aprovFat = filterByMonth(aprovFatFull, 'Data');
 
         const totalFaturado = fat.reduce((s,i)=>s+cleanNumber(i['Valor Mercadoria']),0);
-        const totalFaturadoTime = fatTimeRaw.reduce((acc, item) => {
-            const d = parseDataBR(item['Data']);
-            if (!d) return acc;
-            if (selectedMonth && formatMonthKey(d)!==selectedMonth) return acc;
-            return acc + cleanNumber(item['Valor Mercadoria']);
-        }, 0);
+        const totalFaturadoTime = faturadoTimeConsolidadoMes(consolidadoRaw, anoSel, mesSel);
 
         const totalAprovFat = aprovFat.reduce((s,i)=>s+cleanNumber(i['Total Bruto']),0);
         const mesCalendarioAtual = formatMonthKey(new Date());
@@ -2105,10 +2164,10 @@
             const [mesStr,anoStr] = selectedMonth.split('/');
             const mesesMap = {jan:0,fev:1,mar:2,abr:3,mai:4,jun:5,jul:6,ago:7,set:8,out:9,nov:10,dez:11};
             const monthIdx = mesesMap[mesStr];
-            if (monthIdx!==undefined) cutoffDate = lastBusinessDayOfMonth(2000+parseInt(anoStr), monthIdx);
+            if (monthIdx!==undefined) { const fimMesCalendario = new Date(2000+parseInt(anoStr), monthIdx+1, 0, 23, 59, 59, 999); if (fimMesCalendario < cutoffDate) cutoffDate = fimMesCalendario; }
         }
         const year = cutoffDate.getFullYear();
-        const startOfYear = firstBusinessDayOfMonth(year, 0);
+        const startOfYear = new Date(year, 0, 1);
         const faturamentoAcumulado = fatFull.filter(item => { const d=parseDataBR(item['Data']); return d && d>=startOfYear && d<=cutoffDate; }).reduce((acc,item)=>acc+cleanNumber(item['Valor Mercadoria']),0);
 
         let startOfSemester;
@@ -2117,11 +2176,11 @@
             const mesesMap2 = {jan:0,fev:1,mar:2,abr:3,mai:4,jun:5,jul:6,ago:7,set:8,out:9,nov:10,dez:11};
             const monthIdx2 = mesesMap2[mesStr2];
             const yearSem = 2000 + parseInt(anoStr2);
-            startOfSemester = firstBusinessDayOfMonth(yearSem, monthIdx2<=5 ? 0 : 6);
+            startOfSemester = new Date(yearSem, monthIdx2<=5 ? 0 : 6, 1);
         } else {
             const yearSem = today.getFullYear();
             const month = today.getMonth();
-            startOfSemester = firstBusinessDayOfMonth(yearSem, month<=5 ? 0 : 6);
+            startOfSemester = new Date(yearSem, month<=5 ? 0 : 6, 1);
         }
         const faturamentoSemestre = fatFull.filter(item => { const d=parseDataBR(item['Data']); return d && d>=startOfSemester && d<=cutoffDate; }).reduce((acc,item)=>acc+cleanNumber(item['Valor Mercadoria']),0);
 
@@ -2156,7 +2215,7 @@
 
         function criarMetaCard(titulo,metaValor,realizado,perc,restante,diasPass,diasRest,projecao,status,cor,icone,idCanvas) {
             const statusBadge = status==='on-track'?'<span class="meta-card-badge badge-on-track"><i class="fas fa-check"></i> No Ritmo</span>':'<span class="meta-card-badge badge-behind"><i class="fas fa-exclamation-triangle"></i> Atenção</span>';
-            return `<div class="meta-card-full"><div class="meta-card-header"><div class="meta-card-title"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${cor};margin-right:8px;"></span>${icone} ${titulo}</div>${statusBadge}</div><div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;"><div style="position:relative;width:90px;height:90px;"><canvas id="${idCanvas}" width="90" height="90"></canvas><div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-weight:700;">${Math.min(perc,100).toFixed(1)}%</div></div><div style="flex:1;"><div style="font-size:0.85rem;"><strong>${formatarMoeda(realizado)}</strong> / ${formatarMoeda(metaValor)}</div><div class="meta-grid-stats"><span><strong>${formatarMoeda(restante)}</strong><br>Faltante</span><span><strong>${diasPass}</strong><br>Dias úteis passados</span><span><strong>${diasRest}</strong><br>Dias úteis restantes</span><span><strong>${formatarMoeda(projecao)}</strong><br>Projeção</span></div></div></div></div>`;
+            return `<div class="meta-card-full"><div class="meta-card-header"><div class="meta-card-title"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${cor};margin-right:8px;"></span>${icone} ${titulo}</div>${statusBadge}</div><div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;"><div style="position:relative;width:90px;height:90px;"><canvas id="${idCanvas}" width="90" height="90"></canvas><div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-weight:700;">${perc.toFixed(1)}%</div></div><div style="flex:1;"><div style="font-size:0.85rem;"><strong>${formatarMoeda(realizado)}</strong> / ${formatarMoeda(metaValor)}</div><div class="meta-grid-stats"><span><strong>${formatarMoeda(restante)}</strong><br>Faltante</span><span><strong>${diasPass}</strong><br>Dias úteis passados</span><span><strong>${diasRest}</strong><br>Dias úteis restantes</span><span><strong>${formatarMoeda(projecao)}</strong><br>Projeção</span></div></div></div></div>`;
         }
         document.getElementById('metas-container').innerHTML =
             criarMetaCard('Meta Mensal',metaMensal,totalFaturado,percMonth,remainingMonth,daysPassedMonth,daysRemainingMonth,projectionMonth,statusMonth,'#2e7d32','<i class="fas fa-calendar-check"></i>','meta-mensal-chart') +
@@ -3203,7 +3262,6 @@
 (()=>{
  const SELLER_ID='20', SELLER_NAME='Juliana Cecchy', DATA_URL='https://centrobor.github.io/radarcentrobor/dados/meta_faturamento_consolidado_meses.json';
  const BASE='https://centrobor.github.io/radarcentrobor/dados/';
- const TEAM_FILES=['faturados_fabio.json','faturados_matheus.json','faturados_lorena.json','faturados_cesar.json','faturados_juliana.json','faturados_valeria.json','faturados_luan.json'];
  const modal=document.getElementById('awards-standalone-modal'); if(!modal||modal.dataset.ready==='1')return; modal.dataset.ready='1';
  const $=id=>document.getElementById(id), money=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0}).format(Number(n)||0);
  const num=v=>{if(typeof v==='number')return v;let s=String(v??'').trim().replace(/R\$|\s/g,'');if(s.includes(',')&&s.includes('.'))s=s.replace(/\./g,'').replace(',','.');else if(s.includes(','))s=s.replace(',','.');return Number(s)||0};
@@ -3216,7 +3274,7 @@
  async function fetchJSON(url){const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status+' ao consultar a fonte');return r.json()}
  function createAwards(rows){const awards=[],byYear=new Map();rows.forEach(r=>{if(!byYear.has(r.year))byYear.set(r.year,[]);byYear.get(r.year).push(r);if(r.earned)awards.push({key:'m_'+r.key,kind:'mensal',year:r.year,month:r.month,name:titleFor('mensal',r.year,r.month),meta:r.meta,fat:r.fat,earned:true})});for(const [year,arr] of byYear){arr.sort((a,b)=>a.month-b.month);let streak=[];for(const r of arr){if(r.earned){if(streak.length&&r.month!==streak[streak.length-1].month+1)streak=[];streak.push(r);if(streak.length%3===0){const last=streak.slice(-3);awards.push({key:`t_${year}_${r.month}`,kind:'trinca',year,month:r.month,name:titleFor('trinca',year,r.month),meta:last.reduce((s,x)=>s+x.meta,0),fat:last.reduce((s,x)=>s+x.fat,0),earned:true})}if(streak.length===6)awards.push({key:`s_${year}_${r.month}`,kind:'seis',year,month:r.month,name:titleFor('seis',year,r.month),meta:streak.reduce((s,x)=>s+x.meta,0),fat:streak.reduce((s,x)=>s+x.fat,0),earned:true})}else streak=[]}
  for(const [start,end,label] of [[1,6,'1º semestre'],[7,12,'2º semestre']]){const p=arr.filter(r=>r.month>=start&&r.month<=end);if(p.length===6&&p.every(r=>r.earned))awards.push({key:`sem_${year}_${start}`,kind:'semestre',year,month:end,name:`Semestre perfeito · ${label} ${year}`,meta:p.reduce((s,x)=>s+x.meta,0),fat:p.reduce((s,x)=>s+x.fat,0),earned:true})}if(arr.length===12&&arr.every(r=>r.earned))awards.push({key:`ano_${year}`,kind:'anual',year,month:12,name:titleFor('anual',year,12),meta:arr.reduce((s,x)=>s+x.meta,0),fat:arr.reduce((s,x)=>s+x.fat,0),earned:true})}return awards}
- async function loadTeamAwards(){try{const [metaRows,...sellerArrays]=await Promise.all([fetchJSON(BASE+'metas.json').catch(()=>[]),...TEAM_FILES.map(f=>fetchJSON(BASE+f).catch(()=>[]))]);const months=new Map();(Array.isArray(metaRows)?metaRows:[]).forEach(r=>{const k=monthKey(r);if(!k)return;const meta=num(r['Meta (R$)']??r.meta_mensal??r.meta??r.meta_mensal_valor);months.set(k,{key:k,year:+k.slice(0,4),month:+k.slice(5,7),meta,fat:0});});sellerArrays.flatMap(x=>Array.isArray(x)?x:[]).forEach(r=>{const k=monthKey(r);if(!k)return;const d=months.get(k)||{key:k,year:+k.slice(0,4),month:+k.slice(5,7),meta:0,fat:0};d.fat+=num(r['Valor Mercadoria']??r.valor_mercadoria??r.valor??r.faturado??0);months.set(k,d)});return [...months.values()].filter(r=>r.meta>0||r.fat>0).map(r=>{const special=r.key==='2026-01';return {...r,key:`team_${r.key}${special?'_special':''}`,kind:'time',name:titleFor('time',r.year,r.month),earned:special||(r.meta>0&&r.fat>=r.meta),special}}).filter(r=>r.earned)}catch(e){return []}}
+ async function loadTeamAwards(){try{const [metaRows,consolidado]=await Promise.all([fetchJSON(BASE+'metas.json').catch(()=>[]),fetchJSON(DATA_URL).catch(()=>[])]);const months=new Map();(Array.isArray(metaRows)?metaRows:[]).forEach(r=>{const k=monthKey(r);if(!k)return;months.set(k,{key:k,year:+k.slice(0,4),month:+k.slice(5,7),meta:num(r['Meta (R$)']??r.meta_mensal??r.meta??r.meta_mensal_valor),fat:0})});const porId={};(Array.isArray(consolidado)?consolidado:[]).forEach(r=>{const id=String(r.id_vendedor??r.codigo??'').trim().replace(/^0+(?=\d)/,'');if(id!=='10'&&id!=='12')return;const k=monthKey(r);if(!k||String(r.faturado??'').trim()==='')return;porId[k]=porId[k]||{};porId[k][id]=(porId[k][id]||0)+num(r.faturado)});Object.keys(porId).forEach(k=>{const d=months.get(k)||{key:k,year:+k.slice(0,4),month:+k.slice(5,7),meta:0,fat:0};d.fat=porId[k]['10']!==undefined?porId[k]['10']:(porId[k]['12']||0);months.set(k,d)});return [...months.values()].filter(r=>r.meta>0||r.fat>0).map(r=>{const special=r.key==='2026-01';return {...r,key:`team_${r.key}${special?'_special':''}`,kind:'time',name:titleFor('time',r.year,r.month),earned:special||(r.meta>0&&r.fat>=r.meta),special}}).filter(r=>r.earned)}catch(e){return []}}
  function tier(a){if(a.kind==='time')return'team';if(a.kind==='trinca')return'silver';if(['seis','semestre','anual'].includes(a.kind))return'gold';return'bronze'}
  function render(){const y=Number($('as-year').value)||new Date().getFullYear(),m=$('as-month').value,t=$('as-type').value;const rows=allRows.filter(r=>r.year===y&&(m==='all'||r.month===+m));const awards=allAwards.filter(a=>a.year===y&&(m==='all'||a.month===+m)&&(t==='all'||a.kind===t));const teams=allTeamAwards.filter(a=>a.year===y&&(m==='all'||a.month===+m)&&(t==='all'||t==='time'));const earned=rows.filter(r=>r.earned).length,yearTarget=rows.reduce((s,r)=>s+r.meta,0),yearFat=rows.reduce((s,r)=>s+r.fat,0);
  const all=[...allAwards,...allTeamAwards],counts={bronze:all.filter(a=>tier(a)==='bronze').length,silver:all.filter(a=>tier(a)==='silver').length,gold:all.filter(a=>tier(a)==='gold').length,team:all.filter(a=>tier(a)==='team').length};
@@ -3225,7 +3283,7 @@
  const cards=arr=>arr.sort((a,b)=>b.month-a.month).map(a=>{const q=tier(a),colors={bronze:{c:'#c47b43',l:'#f6d2ae',i:'#5b2f15',icon:'fa-medal',label:'BRONZE · META MENSAL'},silver:{c:'#bfc5cd',l:'#f3f4f6',i:'#3f4650',icon:'fa-medal',label:'PRATA · TRINCA'},gold:{c:'#d4a72c',l:'#fff2a8',i:'#6b4b00',icon:'fa-trophy',label:'OURO · CONQUISTA ESPECIAL'},team:{c:'#9570df',l:'#e9ddff',i:'#43217e',icon:'fa-people-group',label:'META COLETIVA'}}[q];const pct=a.special?100:(a.meta>0?a.fat/a.meta*100:100);return `<article class="award-trophy-card earned medal-${q} ${q==='team'?'team-card':''}" style="--medal-color:${colors.c};--medal-light:${colors.l};--medal-ink:${colors.i}"><div class="award-trophy-icon"><i class="fas ${colors.icon}"></i></div><h4>${a.name}</h4><span class="award-category">${colors.label}</span>${a.special?'<p style="font-size:.78rem;color:#5b3a91">Reconhecimento especial oficial de janeiro/2026.</p>':`<div class="award-money-row"><span>Faturamento</span><strong>${money(a.fat)}</strong></div><div class="award-money-row"><span>Meta do período</span><strong>${a.meta>0?money(a.meta):'Meta atingida'}</strong></div>`}<div class="award-progress"><span style="width:${Math.max(0,Math.min(100,pct))}%"></span></div><div class="award-progress-label"><span>Atingimento</span><strong>${a.special?'100%':pct.toFixed(1).replace('.',',')+'%'}</strong></div><div class="award-earned-date"><i class="fas fa-check-circle"></i> CONQUISTADO</div></article>`}).join('');
  const filtered=[...awards,...teams];const individual=filtered.filter(a=>a.kind!=='time'),collective=filtered.filter(a=>a.kind==='time');$('as-content').innerHTML=`<div class="awards-stats"><div class="awards-stat"><span>Metas mensais atingidas</span><strong>${earned}/12</strong></div><div class="awards-stat"><span>Troféus no filtro</span><strong>${filtered.length}</strong></div><div class="awards-stat"><span>Faturamento do período</span><strong>${money(yearFat)}</strong></div><div class="awards-stat"><span>Meta do período</span><strong>${money(yearTarget)}</strong></div></div>${summary}<h3 class="awards-section-title"><i class="fas fa-calendar-check"></i> Calendário de metas · ${y}</h3><div class="awards-calendar">${cal}</div><h3 class="awards-section-title"><i class="fas fa-trophy"></i> Minha coleção de troféus · ${y}</h3><div class="awards-trophy-grid">${cards(individual)||'<div class="awards-empty"><i class="fas fa-medal"></i> Ainda não há troféus individuais confirmados para este filtro.</div>'}</div><h3 class="awards-section-title"><i class="fas fa-people-group"></i> Conquistas do time · ${y}</h3><div class="awards-trophy-grid">${cards(collective)||'<div class="awards-empty"><i class="fas fa-people-group"></i> Nenhuma meta coletiva confirmada para este filtro.</div>'}</div><p class="awards-footnote">As conquistas são calculadas com base nas metas consolidadas e no faturamento registrado. Trincas exigem meses consecutivos com a meta mensal atingida.</p>`;
  }
- async function openAwards(){modal.classList.add('active');modal.setAttribute('aria-hidden','false');$('as-content').innerHTML='<div class="awards-empty"><i class="fas fa-spinner fa-spin"></i> Consultando metas oficiais…</div>';$('as-status').textContent='Atualizando dados oficiais';try{const raw=await fetchJSON(DATA_URL);const rows=(Array.isArray(raw)?raw:[]).filter(r=>String(r.id_vendedor??r.codigo_vendedor??r.codigo??'').trim()===SELLER_ID||norm(r.vendedor||r.nome_vendedor).includes(norm(SELLER_NAME)));const map=new Map();rows.forEach(r=>{const k=monthKey(r);if(!k)return;const year=+k.slice(0,4),month=+k.slice(5,7),o=map.get(k)||{key:k,year,month,meta:0,fat:0};o.meta=num(r.meta_mensal??r['Meta (R$)']??r.meta??o.meta);o.fat=num(r.faturado??r.faturamento??r.realizado??r['Faturado']??o.fat);map.set(k,o)});allRows=[...map.values()].sort((a,b)=>a.key.localeCompare(b.key));allRows.forEach(r=>r.earned=r.meta>0&&r.fat>=r.meta);allAwards=createAwards(allRows);allTeamAwards=await loadTeamAwards();const years=[...new Set([...allRows.map(r=>r.year),...allTeamAwards.map(r=>r.year),new Date().getFullYear()])].sort((a,b)=>b-a);$('as-year').innerHTML=years.map(y=>`<option value="${y}">${y}</option>`).join('');$('as-year').value=String(years.includes(selectedYear)?selectedYear:years[0]);const seen=(()=>{try{const v=JSON.parse(localStorage.getItem(SEEN)||'[]');return Array.isArray(v)?v:[]}catch(_){return []}})(),earnedAll=[...allAwards,...allTeamAwards],fresh=earnedAll.filter(a=>!seen.includes(a.key));const badge=$('as-new-badge');if(fresh.length){$('as-status').textContent=`🎉 ${fresh.length} conquista(s) nova(s) encontrada(s)!`;if(badge){badge.style.display='inline-flex';badge.textContent=fresh.length>99?'99+':String(fresh.length)}localStorage.setItem(SAVED,JSON.stringify(earnedAll));}else{$('as-status').textContent='Dados oficiais atualizados';if(badge)badge.style.display='none'}localStorage.setItem(SEEN,JSON.stringify([...new Set([...seen,...earnedAll.map(a=>a.key)])]));render()}catch(e){$('as-status').textContent='Não foi possível consultar as metas';$('as-content').innerHTML=`<div class="awards-empty"><i class="fas fa-triangle-exclamation"></i> Falha ao carregar as metas consolidadas. Confira a conexão e tente novamente.<br><small>${String(e.message||e)}</small></div>`}}
+ async function openAwards(){modal.classList.add('active');modal.setAttribute('aria-hidden','false');$('as-content').innerHTML='<div class="awards-empty"><i class="fas fa-spinner fa-spin"></i> Consultando metas oficiais…</div>';$('as-status').textContent='Atualizando dados oficiais';try{const raw=await fetchJSON(DATA_URL);const rows=(Array.isArray(raw)?raw:[]).filter(r=>String(r.id_vendedor??r.codigo_vendedor??r.codigo??'').trim().replace(/^0+(?=\d)/,'')===SELLER_ID||norm(r.vendedor||r.nome_vendedor).includes(norm(SELLER_NAME)));const map=new Map();rows.forEach(r=>{const k=monthKey(r);if(!k)return;const year=+k.slice(0,4),month=+k.slice(5,7),o=map.get(k)||{key:k,year,month,meta:0,fat:0};o.meta=Math.max(o.meta,num(r.meta_mensal??r['Meta (R$)']??r.meta??0));o.fat+=num(r.faturado??r.faturamento??r.realizado??r['Faturado']??0);map.set(k,o)});allRows=[...map.values()].sort((a,b)=>a.key.localeCompare(b.key));allRows.forEach(r=>r.earned=r.meta>0&&r.fat>=r.meta);allAwards=createAwards(allRows);allTeamAwards=await loadTeamAwards();const years=[...new Set([...allRows.map(r=>r.year),...allTeamAwards.map(r=>r.year),new Date().getFullYear()])].sort((a,b)=>b-a);$('as-year').innerHTML=years.map(y=>`<option value="${y}">${y}</option>`).join('');$('as-year').value=String(years.includes(selectedYear)?selectedYear:years[0]);const seen=(()=>{try{const v=JSON.parse(localStorage.getItem(SEEN)||'[]');return Array.isArray(v)?v:[]}catch(_){return []}})(),earnedAll=[...allAwards,...allTeamAwards],fresh=earnedAll.filter(a=>!seen.includes(a.key));const badge=$('as-new-badge');if(fresh.length){$('as-status').textContent=`🎉 ${fresh.length} conquista(s) nova(s) encontrada(s)!`;if(badge){badge.style.display='inline-flex';badge.textContent=fresh.length>99?'99+':String(fresh.length)}localStorage.setItem(SAVED,JSON.stringify(earnedAll));}else{$('as-status').textContent='Dados oficiais atualizados';if(badge)badge.style.display='none'}localStorage.setItem(SEEN,JSON.stringify([...new Set([...seen,...earnedAll.map(a=>a.key)])]));render()}catch(e){$('as-status').textContent='Não foi possível consultar as metas';$('as-content').innerHTML=`<div class="awards-empty"><i class="fas fa-triangle-exclamation"></i> Falha ao carregar as metas consolidadas. Confira a conexão e tente novamente.<br><small>${String(e.message||e)}</small></div>`}}
  function bindMenuButton(){
   const normLabel=s=>norm(String(s||'').replace(/\bnovo\b/gi,''));
   const bindClick=el=>{
@@ -3269,6 +3327,6 @@
 })();
 </script>
 
-<script src="../../assets/banner-conquista.js?v=2" defer></script>
+<script src="../../assets/banner-conquista.js?v=3" defer></script>
 </body>
 </html>
