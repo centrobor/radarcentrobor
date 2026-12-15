@@ -535,6 +535,39 @@
     try { window.updateCarrossel = updateWrapper; } catch (e) { /* sem patch */ }
   }
 
+  /* Edu 15/12: so o padrao novo. Slides de conquista nativos antigos
+     (.achievement-banner) saem do carrossel em todas as paginas; fica
+     so o premium novo (.rc-conquista) rolando com os banners normais. */
+  function removerNativos() {
+    var c = containerCarrossel();
+    if (!c) return 0;
+    var nativos = c.querySelectorAll('.achievement-banner:not(.rc-conquista)');
+    Array.prototype.forEach.call(nativos, function (el) {
+      var slide = el.closest ? (el.closest('.carousel-slide') || el) : el;
+      if (slide.parentNode === c) slide.remove(); else el.remove();
+    });
+    if (nativos.length) sincronizarDots();
+    return nativos.length;
+  }
+  function sincronizarDots() {
+    var c = containerCarrossel(), ind = indicadoresCarrossel();
+    if (!c || !ind) return;
+    var total = c.children.length;
+    var premium = c.querySelectorAll('.rc-conquista').length;
+    estado.injetando = true;
+    try {
+      ind.innerHTML = '';
+      for (var i = 0; i < total; i++) {
+        var dot = document.createElement('button');
+        dot.type = 'button';
+        dot.className = 'indicator-dot' + (i < premium ? ' rc-dot' : '');
+        dot.setAttribute('aria-label', 'Mostrar banner ' + (i + 1));
+        ind.appendChild(dot);
+      }
+    } finally { estado.injetando = false; }
+    aplicar();
+  }
+
   function injetar() {
     var c = containerCarrossel();
     if (!c || !estado.slides || !estado.slides.length) return false;
@@ -542,10 +575,8 @@
       estado.injetado = true; aplicar(); return true;
     }
     garantirPatchUpdate();
-    var textosNativos = Array.prototype.map.call(
-      c.querySelectorAll('.achievement-banner'),
-      function (el) { return el.textContent || ''; });
-    estado.efetivos = filtrarDuplicadosNativos(estado.slides, textosNativos);
+    removerNativos();
+    estado.efetivos = estado.slides;
     if (!estado.efetivos.length) {
       estado.injetado = false;
       observar();
@@ -582,6 +613,7 @@
     }
     estado.injetado = true;
     estado.jaInjetou = true;
+    sincronizarDots();
     /* Re-render do carrossel logo no carregamento (ex.: refresh dos
        banners/dados) nao faz o banner sumir da frente. */
     if (reinjecao && Date.now() - estado.carregadoEm < 15000) estado.idx = 0;
@@ -597,7 +629,9 @@
     if (!c) return;
     estado.observando = true;
     var obs = new MutationObserver(function () {
-      if (estado.injetando || !estado.slides || !estado.slides.length) return;
+      if (estado.injetando) return;
+      if (removerNativos()) { if (estado.injetado) aplicar(); }
+      if (!estado.slides || !estado.slides.length) return;
       var cont = containerCarrossel(), ind = indicadoresCarrossel();
       if (!cont || !cont.querySelector('.rc-conquista')) { injetar(); return; }
       if (ind && ind.querySelectorAll('.rc-dot').length !== estado.efetivos.length) {
@@ -623,6 +657,7 @@
   }
 
   function montar(slides) {
+    removerNativos(); observar();
     if (!slides.length) return;
     var c = containerCarrossel();
     if (!c) return; // sem carrossel na página: não cria caixa separada
@@ -667,9 +702,11 @@
   instalarDedupeConfete();
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', suprimirModalCelebracao);
+      document.addEventListener('DOMContentLoaded', function () {
+        suprimirModalCelebracao(); removerNativos(); observar();
+      });
     } else {
-      suprimirModalCelebracao();
+      suprimirModalCelebracao(); removerNativos(); observar();
     }
   }
 

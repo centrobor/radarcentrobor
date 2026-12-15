@@ -92,30 +92,152 @@
   }
   var GIANT_DATASETS = { faturados: 1, carteiraclientes: 1, cotacoes: 1,
     aprovados: 1, aprovadosfaturados: 1 };
-  var avisoMostrado = false;
-  function mostrarAviso(mensagem) {
-    if (avisoMostrado) return;
-    avisoMostrado = true;
-    try {
-      if (!document.body || !document.createElement) return;
-      var el = document.createElement('div');
-      el.id = 'radar-api-aviso';
-      el.setAttribute('role', 'alert');
-      el.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:99999;' +
-        'background:#fff7e6;color:#5b4300;border:1px solid #e6c87a;border-radius:14px;' +
-        'padding:12px 16px;font:600 14px system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.18)';
-      var base = window.location.pathname.indexOf('/vendedores/') !== -1 ? '../../' : '';
-      el.innerHTML = mensagem + ' <a href="' + base + 'index.html" ' +
-        'style="color:#1e3a5f;text-decoration:underline">Entrar novamente</a> ' +
-        '<button type="button" aria-label="Fechar aviso" ' +
-        'style="float:right;border:0;background:none;font-size:18px;cursor:pointer">×</button>';
-      el.querySelector('button').addEventListener('click', function () { el.remove(); });
-      document.body.appendChild(el);
-    } catch (_) {}
+  /* Card de carregamento/atualizacao no canto inferior direito (Edu
+     15/12): substitui a faixa de cima (#connection-status /
+     #hybrid-sync-status escondidas). Mostra status enquanto a pagina
+     e gerada, atualizacao detectada (ETag mudou) e, se a sessao do
+     banco nao confirmar, login inline (senha do Radar 2) sem sair
+     da pagina — ADM logado no antigo nao fica em loop de aviso. */
+  var cardState = { pending: 0, done: 0, total: 0, errors: 0,
+    updated: false, hideTimer: null, loginShown: false };
+  function cardEl() {
+    var el = document.getElementById('radar-status-card');
+    if (el || !document.body) return el;
+    var style = document.createElement('style');
+    style.textContent =
+      '#connection-status,#hybrid-sync-status{display:none!important}' +
+      '#radar-status-card{position:fixed;right:16px;bottom:16px;z-index:99999;' +
+      'width:min(340px,calc(100vw - 32px));background:rgba(255,255,255,.92);' +
+      'backdrop-filter:blur(14px);border:1px solid rgba(15,42,67,.1);border-radius:18px;' +
+      'box-shadow:0 16px 44px rgba(15,42,67,.22);padding:14px 16px;' +
+      'font:500 13.5px system-ui,sans-serif;color:#16324f;' +
+      'transition:opacity .35s,transform .35s}' +
+      '@media(max-width:760px){#radar-status-card{bottom:96px}}' +
+      '#radar-status-card.rsc-hide{opacity:0;transform:translateY(10px);pointer-events:none}' +
+      '#radar-status-card .rsc-head{display:flex;align-items:center;gap:10px;font-weight:800}' +
+      '#radar-status-card .rsc-spin{width:18px;height:18px;flex:0 0 auto;border-radius:50%;' +
+      'border:2.5px solid #cfe3f5;border-top-color:#1e6fb8;animation:rsc-rot .8s linear infinite}' +
+      '@keyframes rsc-rot{to{transform:rotate(360deg)}}' +
+      '#radar-status-card .rsc-ok{width:18px;height:18px;flex:0 0 auto;border-radius:50%;' +
+      'background:#16a34a;color:#fff;display:grid;place-items:center;font-size:11px}' +
+      '#radar-status-card .rsc-sub{margin-top:5px;color:#5b7186;font-size:12.5px;line-height:1.45}' +
+      '#radar-status-card .rsc-bar{height:6px;border-radius:99px;background:#e3edf7;margin-top:10px;overflow:hidden}' +
+      '#radar-status-card .rsc-bar i{display:block;height:100%;border-radius:99px;' +
+      'background:linear-gradient(90deg,#1e6fb8,#16a34a);transition:width .4s}' +
+      '#radar-status-card input{width:100%;box-sizing:border-box;margin-top:8px;padding:10px 12px;' +
+      'border:1px solid #cfdeee;border-radius:12px;font:inherit}' +
+      '#radar-status-card button.rsc-go{width:100%;margin-top:10px;padding:11px;border:0;' +
+      'border-radius:12px;background:#14532d;color:#fff;font:inherit;font-weight:800;cursor:pointer}' +
+      '#radar-status-card .rsc-x{margin-left:auto;border:0;background:none;font-size:17px;cursor:pointer;color:#7d93a9}';
+    document.head.appendChild(style);
+    el = document.createElement('div');
+    el.id = 'radar-status-card';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.innerHTML = '<div class="rsc-head"><span class="rsc-spin"></span>' +
+      '<span class="rsc-title">Consultando banco de dados…</span>' +
+      '<button type="button" class="rsc-x" aria-label="Fechar">×</button></div>' +
+      '<div class="rsc-sub"></div><div class="rsc-bar"><i style="width:4%"></i></div>' +
+      '<div class="rsc-login" hidden></div>';
+    el.querySelector('.rsc-x').addEventListener('click', function () {
+      el.classList.add('rsc-hide');
+    });
+    document.body.appendChild(el);
+    return el;
+  }
+  function cardRender(title, sub, done) {
+    var el = cardEl(); if (!el) return;
+    el.classList.remove('rsc-hide');
+    el.querySelector('.rsc-title').textContent = title;
+    el.querySelector('.rsc-sub').textContent = sub || '';
+    var spin = el.querySelector('.rsc-spin');
+    if (spin) spin.className = done ? 'rsc-ok' : 'rsc-spin';
+    if (done && spin) spin.textContent = '✓';
+    var pct = cardState.total
+      ? Math.max(4, Math.round(cardState.done / cardState.total * 100)) : 4;
+    el.querySelector('.rsc-bar i').style.width = (done ? 100 : pct) + '%';
+  }
+  function cardStart() {
+    cardState.pending++; cardState.total++;
+    clearTimeout(cardState.hideTimer);
+    cardRender('Consultando banco de dados…',
+      cardState.done + ' de ' + cardState.total + ' fontes · gerando a página');
+  }
+  function cardFinish(ok, updated) {
+    cardState.pending = Math.max(0, cardState.pending - 1);
+    cardState.done++;
+    if (!ok) cardState.errors++;
+    if (updated) cardState.updated = true;
+    if (cardState.pending > 0) {
+      cardRender('Consultando banco de dados…',
+        cardState.done + ' de ' + cardState.total + ' fontes · gerando a página');
+      return;
+    }
+    if (cardState.loginShown) return;
+    var hora = new Date().toLocaleTimeString('pt-BR',
+      { hour: '2-digit', minute: '2-digit' });
+    if (cardState.errors && cardState.done === cardState.errors) {
+      cardRender('Banco indisponível agora',
+        'A página segue com o que já carregou. Tente atualizar em instantes.', true);
+    } else if (cardState.updated) {
+      cardRender('Atualização detectada',
+        'Dados novos do banco carregados às ' + hora + '.', true);
+    } else {
+      cardRender('Dados atualizados do banco',
+        cardState.done + ' fonte(s) consultada(s) · ' + hora, true);
+    }
+    clearTimeout(cardState.hideTimer);
+    cardState.hideTimer = setTimeout(function () {
+      var el = document.getElementById('radar-status-card');
+      if (el && !cardState.loginShown) el.classList.add('rsc-hide');
+    }, 4200);
   }
   function avisoSessao() {
-    mostrarAviso('Sessão do banco não confirmada — dados pesados não foram ' +
-      'baixados para a página não travar.');
+    if (cardState.loginShown) return;
+    cardState.loginShown = true;
+    var el = cardEl(); if (!el) return;
+    clearTimeout(cardState.hideTimer);
+    cardRender('Reconectar ao banco',
+      'Sua sessão do Radar 2 não confirmou. Entre com a senha do ' +
+      'portal novo para carregar os dados pesados sem travar.', false);
+    var box = el.querySelector('.rsc-login');
+    box.hidden = false;
+    var lastId = '';
+    try { lastId = window.localStorage.getItem('radar_api_last_id') || ''; } catch (_) {}
+    box.innerHTML =
+      '<input class="rsc-user" type="text" autocomplete="username" ' +
+      'placeholder="E-mail ou código do Radar 2" value="' +
+      lastId.replace(/"/g, '&quot;') + '">' +
+      '<input class="rsc-pass" type="password" autocomplete="current-password" ' +
+      'placeholder="Senha do Radar 2">' +
+      '<button type="button" class="rsc-go">Entrar e carregar dados</button>' +
+      '<div class="rsc-sub rsc-login-msg"></div>';
+    var go = box.querySelector('.rsc-go');
+    var submit = function () {
+      var id = box.querySelector('.rsc-user').value.trim();
+      var pw = box.querySelector('.rsc-pass').value;
+      var msg = box.querySelector('.rsc-login-msg');
+      if (!id || !pw) { msg.textContent = 'Preencha usuário e senha.'; return; }
+      go.disabled = true; go.textContent = 'Entrando…';
+      parallelLogin(id, pw).then(function (ok) {
+        if (ok) {
+          try { window.localStorage.setItem('radar_api_last_id', id); } catch (_) {}
+          cardRender('Sessão confirmada', 'Recarregando os dados do banco…', true);
+          setTimeout(function () { window.location.reload(); }, 500);
+        } else {
+          go.disabled = false; go.textContent = 'Entrar e carregar dados';
+          msg.textContent = 'Usuário ou senha do Radar 2 não conferem.';
+        }
+      });
+    };
+    go.addEventListener('click', submit);
+    box.querySelector('.rsc-pass').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') submit();
+    });
+  }
+  function mostrarAviso(mensagem) {
+    cardState.loginShown = true;
+    cardRender('Aviso', mensagem, true);
   }
 
   var SELLER_FILES = {
@@ -143,7 +265,7 @@
   // (Pedidos = planilha de pedidos de compra; leads/equipamentos/Faturamento
   // idem. Comparação após normalizar, então vale qualquer caixa.)
   var FALLBACK_TABS = {
-    pedidos: 1, leads: 1, equipamentos: 1, faturamento: 1,
+    leads: 1, equipamentos: 1, faturamento: 1,
     cadastro: 1, usuarios: 1, users: 1, senhas: 1
   };
 
@@ -200,9 +322,9 @@
   }
 
   // YYYY-MM de 13 meses atrás (mês corrente - 13).
-  function desde13Meses(ref) {
+  function desde13Meses(ref, meses) {
     var d = ref || new Date();
-    var total = d.getFullYear() * 12 + d.getMonth() - 13;
+    var total = d.getFullYear() * 12 + d.getMonth() - (meses || 13);
     var ano = Math.floor(total / 12);
     var mes = total - ano * 12 + 1;
     return ano + '-' + (mes < 10 ? '0' : '') + mes;
@@ -232,6 +354,8 @@
       if (parts.length < 2) return null;
       var tab = normalizeName(parts[parts.length - 1]);
       if (FALLBACK_TABS[tab]) return null;
+      if (tab === 'pedidos') return { dataset: 'pedidos', pedidosCompra: true,
+        apiUrl: API_BASE + '/api/admin/pedidos-compra?limit=1000&offset=0' };
       if (SELLER_FILES[tab]) { dataset = 'faturados'; sellerCode = SELLER_FILES[tab]; }
       else if (KNOWN_TABS[tab] || isCatalog(tab)) dataset = tab;
       else return null; // aba desconhecida: fallback, sem tentar API
@@ -244,6 +368,8 @@
       if (name === 'cadastro' || name === 'usuarios' || name === 'users' ||
           name === 'senhas' || name.indexOf('faturados_resumo') === 0 ||
           name.indexOf('manifest') !== -1) return null;
+      if (name === 'pedidos') return { dataset: 'pedidos', pedidosCompra: true,
+        apiUrl: API_BASE + '/api/admin/pedidos-compra?limit=1000&offset=0' };
       if (SELLER_FILES[name]) { dataset = 'faturados'; sellerCode = SELLER_FILES[name]; }
       else dataset = name; // inclui catalogo_* e config_catalogo
     }
@@ -252,10 +378,11 @@
     if (sellerCode) params.push('seller_code=' + encodeURIComponent(sellerCode));
     var desde = null;
     var campos = null;
-    if (isVendedorPage() && VENDEDOR_CAMPOS[dataset]) {
+    if (VENDEDOR_CAMPOS[dataset] &&
+        (isVendedorPage() || dataset !== 'carteiraclientes')) {
       campos = VENDEDOR_CAMPOS[dataset];
       if (dataset === 'faturados') {
-        desde = desde13Meses();
+        desde = desde13Meses(null, isVendedorPage() ? 13 : 25);
         params.push('desde=' + encodeURIComponent(desde));
       }
       params.push('campos=' + encodeURIComponent(campos.join(',')));
@@ -316,6 +443,9 @@
       if (resp.status === 401) { breakerUntil = now() + BREAKER_MS; clearToken(); return null; }
       if (!resp.ok) return null;
       return resp.json().then(function (data) {
+        if (data && data.legacy_token) {
+          saveToken(data.legacy_token, data.legacy_token_expires_at);
+        }
         var user = (data && data.user) || data || {};
         var role = String(user.role || '').toLowerCase();
         return {
@@ -339,6 +469,55 @@
     });
   }
 
+  function etagMudou(dataset, resp) {
+    try {
+      var etag = resp.headers && resp.headers.get && resp.headers.get('ETag');
+      if (!etag || !window.localStorage) return false;
+      var key = 'radar_api_etag_' + dataset;
+      var antes = window.localStorage.getItem(key);
+      window.localStorage.setItem(key, etag);
+      return !!antes && antes !== etag;
+    } catch (_) { return false; }
+  }
+  var SITUACAO_LEGADO = { aprovado: 'APROVADO',
+    pendente_aprovacao: 'PARA APROVAÇÃO', em_producao: 'EM PRODUÇÃO',
+    cancelado: 'CANCELADO', nao_enviado: 'NÃO ENVIADO' };
+  function pedidosFetch() {
+    var todos = [];
+    var pagina = function (offset) {
+      return fetchWithTimeout(API_BASE +
+        '/api/admin/pedidos-compra?limit=1000&offset=' + offset, {
+        method: 'GET', credentials: 'include', cache: 'default',
+        headers: authHeaders({ Accept: 'application/json' })
+      }).then(function (resp) {
+        if (!resp.ok) {
+          if (resp.status === 401) { breakerUntil = now() + BREAKER_MS; clearToken(); }
+          throw new Error('pedidos ' + resp.status);
+        }
+        return resp.json();
+      }).then(function (data) {
+        var rows = (data && data.pedidos) || [];
+        todos = todos.concat(rows);
+        if (rows.length === 1000 && todos.length < (data.total || 0)) {
+          return pagina(offset + 1000);
+        }
+        var legado = todos.map(function (p) {
+          return { 'Número': p.numero, 'Empresa': p.empresa || '',
+            'Situação': SITUACAO_LEGADO[p.situacao] || p.situacao || '',
+            'Recebimento': p.recebimento === 'sim' ? 'SIM'
+              : p.recebimento === 'alinhado' ? 'ALINHADO'
+              : p.recebimento === 'cancelado' ? 'CANCELADO' : 'PENDENTE',
+            'Valor Total': p.valor_total, 'Vendedor': p.vendedor_nome || '',
+            'Responsável': p.responsavel_nome || p.responsavel || '',
+            'Data': p.data_pedido || '' };
+        });
+        return new Response(JSON.stringify(legado), { status: 200,
+          headers: { 'Content-Type': 'application/json',
+            'X-Radar-Adapter': 'pedidos-compra-bd' } });
+      });
+    };
+    return pagina(0);
+  }
   function apiFetch(mapped) {
     var cached = responseCache.get(mapped.apiUrl);
     if (cached && cached.expires > now()) {
@@ -432,7 +611,7 @@
     if (!mapped) return originalFetch(input, init);
     // Dataset gigante em página de vendedor: fallback JSON é o que
     // travava (>60s, ~92 MB). Sem API, [] + aviso — nunca o JSON.
-    var gigante = isVendedorPage() && GIANT_DATASETS[mapped.dataset];
+    var gigante = !!GIANT_DATASETS[mapped.dataset]; // ADM idem: BD, nunca JSON gigante
     var fallback = function () {
       if (gigante) { avisoSessao(); return Promise.resolve(emptyArrayResponse()); }
       return originalFetch(input, init);
@@ -440,6 +619,14 @@
     if (breakerUntil > now()) return fallback();
     var failedUntil = datasetFailure.get(mapped.dataset);
     if (failedUntil && failedUntil > now()) return fallback();
+    cardStart();
+    var tracked = function (promise) {
+      return promise.then(function (resp) {
+        cardFinish(true, etagMudou(mapped.dataset, resp));
+        return resp;
+      }, function (err) { cardFinish(false); throw err; });
+    };
+    if (mapped.pedidosCompra) return tracked(pedidosFetch()).catch(fallback);
 
     if (mapped.sellerCode) {
       return probeSession().then(function (session) {
@@ -447,13 +634,13 @@
             session.sellerCode !== mapped.sellerCode) {
           // Outro vendedor: ranking agregado vira 1 linha sintética do
           // mês (KPI/ranking certos, bytes mínimos, sem detalhe).
-          return rankingRowResponse(mapped.sellerCode);
+          return rankingRowResponse(mapped.sellerCode).then(function (r) { cardFinish(true); return r; });
         }
-        if (breakerUntil > now()) return fallback();
-        return apiFetch(mapped).catch(fallback);
+        if (breakerUntil > now()) { cardFinish(false); return fallback(); }
+        return tracked(apiFetch(mapped)).catch(fallback);
       });
     }
-    return apiFetch(mapped).catch(fallback);
+    return tracked(apiFetch(mapped)).catch(fallback);
   };
 
   // ---- login paralelo (somente página com #login-form, a raiz) ----
@@ -481,26 +668,48 @@
       .catch(function () { return null; });
   }
 
+  function tentarLoginApi(identifier, password) {
+    return originalFetch(API_BASE + '/api/login', {
+      method: 'POST', credentials: 'include', keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: String(identifier),
+        password: String(password).trim() })
+    }).then(function (resp) {
+      if (!resp.ok) return false;
+      return resp.json().then(function (data) {
+        if (data && data.legacy_token) {
+          saveToken(data.legacy_token, data.legacy_token_expires_at);
+          breakerUntil = 0; sessionPromise = null;
+          return true;
+        }
+        return false;
+      }).catch(function () { return false; });
+    }).catch(function () { return false; });
+  }
   function parallelLogin(identifier, password) {
-    // Fire-and-forget: não bloqueia, não atrasa e não mostra erro.
-    resolveIdentifier(identifier).then(function (resolved) {
-      if (!resolved) return;
-      return originalFetch(API_BASE + '/api/login', {
-        method: 'POST',
-        credentials: 'include',
-        keepalive: true, // sobrevive ao redirect do login antigo
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: String(resolved), password: password })
-      }).then(function (resp) {
-        if (!resp.ok) return null;
-        return resp.json().then(function (data) {
-          if (data && data.legacy_token) {
-            saveToken(data.legacy_token, data.legacy_token_expires_at);
-          }
-          return data;
-        }).catch(function () { return null; });
+    // Nao bloqueia o login antigo. Tenta identificador resolvido
+    // (e-mail/codigo do cadastro) e o digitado; senha com trim igual
+    // ao login antigo. ADM cuja senha do Radar 2 difere da legada
+    // entra pelo card inline, sem loop de aviso.
+    return resolveIdentifier(identifier).then(function (resolved) {
+      var candidatos = [];
+      [resolved, identifier].forEach(function (c) {
+        if (c && candidatos.indexOf(String(c)) === -1) candidatos.push(String(c));
       });
-    }).catch(function () { /* silencioso por design */ });
+      var seq = Promise.resolve(false);
+      candidatos.forEach(function (c) {
+        seq = seq.then(function (ok) {
+          return ok ? true : tentarLoginApi(c, password);
+        });
+      });
+      return seq.then(function (ok) {
+        try {
+          if (ok) window.localStorage.setItem('radar_api_last_id',
+            candidatos[0] || String(identifier));
+        } catch (_) {}
+        return ok;
+      });
+    }).catch(function () { return false; });
   }
 
   function attachLogin() {
@@ -560,7 +769,7 @@
   }
 
   // Exposto só para teste/diagnóstico (sem dados).
-  window.RadarApiAdapter = { version: 3, mapUrl: mapUrl, apiBase: API_BASE,
+  window.RadarApiAdapter = { version: 4, mapUrl: mapUrl, apiBase: API_BASE,
     timeoutMs: TIMEOUT_MS, cacheTtlMs: CACHE_TTL_MS,
     desde13Meses: desde13Meses, vendedorCampos: VENDEDOR_CAMPOS };
 })();
