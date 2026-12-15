@@ -1,4 +1,5 @@
-/* Radar Centrobor (portal antigo) — banner de conquista/comemorações.
+/* Radar Centrobor (portal antigo) — banner de conquista/comemorações
+   como slide do carrossel rolante existente (igual ao portal novo).
    Adaptação do banner premium do Radar 2 (assets 217/220/224) para o
    portal estático, usando só os JSONs que ele já publica:
    - dados/meta_faturamento_consolidado_meses.json (meta x faturado/mês)
@@ -240,17 +241,18 @@
   };
 
   var CSS = [
-    '.rc-conquista{position:relative;margin:0 auto 18px;max-width:1200px;border-radius:22px;overflow:hidden;isolation:isolate;color:#fff;font-family:Inter,system-ui,-apple-system,sans-serif;',
-    'background:radial-gradient(120% 160% at 85% -20%,rgba(245,197,66,.28),transparent 55%),radial-gradient(90% 140% at 8% 115%,rgba(22,163,74,.34),transparent 55%),linear-gradient(118deg,#081426,#0b2440 42%,#0a3a2e 78%,#081426);background-size:auto,auto,220% 220%;animation:rc-grad 14s ease-in-out infinite alternate;box-shadow:0 18px 44px rgba(4,16,34,.35)}',
+    /* Slide dentro do carrossel existente (igual ao Radar 2): mesma
+       largura/altura dos banners de imagem, sem caixa separada. */
+    '.rc-conquista{position:relative;flex:0 0 100%;width:100%;min-width:100%;min-height:380px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;overflow:hidden;isolation:isolate;color:#fff;cursor:default;font-family:Inter,system-ui,-apple-system,sans-serif;',
+    'background:radial-gradient(120% 160% at 85% -20%,rgba(245,197,66,.28),transparent 55%),radial-gradient(90% 140% at 8% 115%,rgba(22,163,74,.34),transparent 55%),linear-gradient(118deg,#081426,#0b2440 42%,#0a3a2e 78%,#081426);background-size:auto,auto,220% 220%;animation:rc-grad 14s ease-in-out infinite alternate}',
     '@keyframes rc-grad{from{background-position:0 0,0 0,0% 50%}to{background-position:0 0,0 0,100% 50%}}',
     '.rc-conquista .rc-aurora{position:absolute;inset:-40%;z-index:-1;pointer-events:none;filter:blur(28px);animation:rc-aurora 11s ease-in-out infinite alternate;background:radial-gradient(38% 30% at 78% 22%,rgba(255,214,102,.35),transparent 70%),radial-gradient(34% 28% at 16% 82%,rgba(45,212,191,.28),transparent 70%),radial-gradient(26% 22% at 52% 8%,rgba(96,165,250,.22),transparent 70%)}',
     '@keyframes rc-aurora{from{transform:translate3d(-2%,-1%,0) scale(1)}to{transform:translate3d(2%,2%,0) scale(1.08)}}',
     '.rc-conquista .rc-confete{position:absolute;inset:0;overflow:hidden;pointer-events:none}',
     '.rc-conquista .rc-confete i{position:absolute;top:-14px;width:7px;height:11px;border-radius:2px;opacity:0;animation:rc-confete linear infinite}',
     '.rc-conquista .rc-confete i:nth-child(5n+1){background:#f5c542}.rc-conquista .rc-confete i:nth-child(5n+2){background:#34d399}.rc-conquista .rc-confete i:nth-child(5n+3){background:#60a5fa}.rc-conquista .rc-confete i:nth-child(5n+4){background:#f8fafc}.rc-conquista .rc-confete i:nth-child(5n){background:#fbbf24;width:6px;height:6px;border-radius:50%}',
-    '@keyframes rc-confete{0%{transform:translate3d(0,-16px,0) rotate(0);opacity:0}8%{opacity:.85}88%{opacity:.7}100%{transform:translate3d(26px,340px,0) rotate(540deg);opacity:0}}',
-    '.rc-slide{display:none;grid-template-columns:auto 1fr;align-items:center;gap:clamp(18px,4vw,44px);text-align:left;padding:clamp(22px,4vw,40px) clamp(26px,5vw,56px) 40px;position:relative}',
-    '.rc-slide.rc-ativo{display:grid}',
+    '@keyframes rc-confete{0%{transform:translate3d(0,-16px,0) rotate(0);opacity:0}8%{opacity:.85}88%{opacity:.7}100%{transform:translate3d(26px,460px,0) rotate(540deg);opacity:0}}',
+    '.rc-slide{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:clamp(18px,4vw,44px);text-align:left;width:100%;box-sizing:border-box;padding:clamp(22px,4vw,40px) clamp(56px,7vw,84px);position:relative}',
     '.rc-medalhao{position:relative;flex:none;width:clamp(104px,14vw,148px);height:clamp(104px,14vw,148px);border-radius:50%;display:grid;place-items:center;color:#7a5200;background:radial-gradient(circle at 32% 26%,#fffbe8,#ffe9a8 34%,#f3c94f 62%,#c9930a);box-shadow:inset 0 2px 6px rgba(255,255,255,.85),inset 0 -10px 22px rgba(122,82,0,.45),0 22px 44px rgba(0,0,0,.42),0 0 0 6px rgba(245,197,66,.16),0 0 64px rgba(245,197,66,.42);animation:rc-float 5.5s ease-in-out infinite}',
     '.rc-medalhao::before{content:"";position:absolute;inset:-13px;border-radius:50%;background:conic-gradient(from 210deg,transparent 0 18%,rgba(255,224,130,.95) 26%,transparent 38% 58%,rgba(255,224,130,.7) 68%,transparent 80%);-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 2px));mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 2px));animation:rc-ring 9s linear infinite}',
     '@keyframes rc-ring{to{transform:rotate(360deg)}}@keyframes rc-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}',
@@ -266,98 +268,285 @@
     '.rc-progresso span{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#16a34a,#34d399 45%,#f5c542);box-shadow:0 0 14px rgba(245,197,66,.65);animation:rc-in 1.4s cubic-bezier(.22,.9,.3,1) both}',
     '@keyframes rc-in{from{width:0}}',
     '.rc-detalhe{display:inline-flex;padding:6px 14px;border-radius:999px;font-size:.92rem;font-weight:700;color:#e8f2ff;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22)}',
-    '.rc-dots{position:absolute;left:0;right:0;bottom:12px;display:flex;justify-content:center;gap:8px;z-index:2}',
-    '.rc-dots button{width:9px;height:9px;border-radius:50%;border:0;padding:0;background:rgba(255,255,255,.35);cursor:pointer}',
-    '.rc-dots button.rc-ativo{background:#f5c542;box-shadow:0 0 10px rgba(245,197,66,.8)}',
-    '@media(max-width:760px){.rc-slide{grid-template-columns:1fr;justify-items:center;text-align:center;gap:14px;padding:24px 20px 44px}.rc-medalhao{width:96px;height:96px}.rc-copy{justify-items:center}.rc-progresso{width:min(320px,86vw)}}',
+    '@media(max-width:760px){.rc-conquista{min-height:320px}.rc-slide{grid-template-columns:1fr;justify-items:center;text-align:center;gap:10px;padding:20px 60px}.rc-medalhao{width:84px;height:84px}.rc-copy{justify-items:center;gap:8px;width:100%}.rc-titulo{font-size:clamp(1.15rem,5.1vw,1.55rem);max-width:100%;overflow-wrap:break-word}.rc-progresso{width:min(300px,62vw)}.rc-detalhe{font-size:.82rem}}',
     '@media(prefers-reduced-motion:reduce){.rc-conquista,.rc-conquista *{animation:none!important}.rc-confete{display:none}}'
   ].join('');
 
-  function montar(slides) {
-    if (!slides.length || document.querySelector('.rc-conquista')) return;
-    var style = document.createElement('style');
-    style.textContent = CSS;
-    document.head.appendChild(style);
-    var section = document.createElement('section');
-    section.className = 'rc-conquista';
-    section.setAttribute('aria-label', 'Conquistas e comemorações');
+
+  // Páginas que já têm slide de conquista nativo no carrossel
+  // (.achievement-banner) não ganham o mesmo slide duplicado.
+  function filtrarDuplicadosNativos(slides, textosNativos) {
+    var textos = (textosNativos || []).map(normalizarNome);
+    if (!textos.length) return slides || [];
+    return (slides || []).filter(function (s) {
+      if (s.tipo === 'data') return true;
+      if (s.tipo === 'medalha' && s.vendedorNome) {
+        var nome = normalizarNome(s.vendedorNome);
+        return !textos.some(function (x) { return x.indexOf(nome) >= 0; });
+      }
+      if (s.tipo === 'time') {
+        var anual = /anual/.test(s.eyebrow || '');
+        return !textos.some(function (x) {
+          var time = x.indexOf('meta centrobor') >= 0 ||
+            x.indexOf('meta do time') >= 0 || x.indexOf('coletiva') >= 0 ||
+            x.indexOf('meta mensal da empresa') >= 0;
+          return anual ? (time && x.indexOf('anual') >= 0) : time;
+        });
+      }
+      if (s.tipo === 'campanha') {
+        var camp = normalizarNome(String(s.eyebrow || '').replace(/^Campanha · /, ''));
+        return !textos.some(function (x) {
+          return camp && x.indexOf(camp) >= 0;
+        });
+      }
+      return true;
+    });
+  }
+
+  function criarSlide(s) {
+    var slide = document.createElement('div');
+    slide.className = 'carousel-slide rc-conquista' + (s.tipo === 'data' ? ' rc-data' : '');
+    slide.setAttribute('data-rc-conquista', s.tipo || '');
+    slide.setAttribute('role', 'group');
+    slide.setAttribute('aria-label', s.titulo || 'Conquista');
     var aurora = document.createElement('div');
     aurora.className = 'rc-aurora'; aurora.setAttribute('aria-hidden', 'true');
-    section.appendChild(aurora);
-    slides.forEach(function (s, i) {
-      var slide = document.createElement('article');
-      slide.className = 'rc-slide' + (s.tipo === 'data' ? ' rc-data' : '') +
-        (i === 0 ? ' rc-ativo' : '');
-      if (!s.respeitoso) {
-        var confete = document.createElement('div');
-        confete.className = 'rc-confete'; confete.setAttribute('aria-hidden', 'true');
-        for (var p = 0; p < 26; p++) {
-          var piece = document.createElement('i');
-          piece.style.left = ((p * 37 + 11) % 100) + '%';
-          piece.style.animationDelay = ((p % 9) * 0.85) + 's';
-          piece.style.animationDuration = (6.5 + (p % 5)) + 's';
-          confete.appendChild(piece);
-        }
-        slide.appendChild(confete);
+    slide.appendChild(aurora);
+    var inner = document.createElement('article');
+    inner.className = 'rc-slide';
+    if (!s.respeitoso) {
+      var confete = document.createElement('div');
+      confete.className = 'rc-confete'; confete.setAttribute('aria-hidden', 'true');
+      for (var p = 0; p < 26; p++) {
+        var piece = document.createElement('i');
+        piece.style.left = ((p * 37 + 11) % 100) + '%';
+        piece.style.animationDelay = ((p % 9) * 0.85) + 's';
+        piece.style.animationDuration = (6.5 + (p % 5)) + 's';
+        confete.appendChild(piece);
       }
-      var medalhao = document.createElement('div');
-      medalhao.className = 'rc-medalhao';
-      medalhao.innerHTML = '<span class="rc-halo"></span>' + (ICONES[s.icone] || ICONES.trofeu);
-      var copy = document.createElement('div');
-      copy.className = 'rc-copy';
-      var eyebrow = document.createElement('span');
-      eyebrow.className = 'rc-eyebrow'; eyebrow.textContent = s.eyebrow;
-      var titulo = document.createElement('span');
-      titulo.className = 'rc-titulo'; titulo.textContent = s.titulo;
-      copy.appendChild(eyebrow); copy.appendChild(titulo);
-      if (s.percentual != null) {
-        var progresso = document.createElement('div');
-        progresso.className = 'rc-progresso';
-        var fill = document.createElement('span');
-        fill.style.width = Math.min(100, Math.max(0, s.percentual)) + '%';
-        progresso.appendChild(fill); copy.appendChild(progresso);
-      }
-      if (s.detalhe) {
-        var detalhe = document.createElement('span');
-        detalhe.className = 'rc-detalhe'; detalhe.textContent = s.detalhe;
-        copy.appendChild(detalhe);
-      }
-      slide.appendChild(medalhao); slide.appendChild(copy);
-      section.appendChild(slide);
-    });
-    if (slides.length > 1) {
-      var dots = document.createElement('div');
-      dots.className = 'rc-dots';
-      var atual = 0, timer = null;
-      var mostrar = function (i) {
-        atual = ((i % slides.length) + slides.length) % slides.length;
-        section.querySelectorAll('.rc-slide').forEach(function (el, j) {
-          el.classList.toggle('rc-ativo', j === atual);
-        });
-        dots.querySelectorAll('button').forEach(function (el, j) {
-          el.classList.toggle('rc-ativo', j === atual);
-        });
-      };
-      slides.forEach(function (_, i) {
-        var dot = document.createElement('button');
-        dot.type = 'button';
-        dot.setAttribute('aria-label', 'Comemoração ' + (i + 1));
-        if (i === 0) dot.className = 'rc-ativo';
-        dot.addEventListener('click', function () { mostrar(i); reiniciar(); });
-        dots.appendChild(dot);
-      });
-      var reiniciar = function () {
-        clearInterval(timer);
-        timer = setInterval(function () { mostrar(atual + 1); }, 8000);
-      };
-      section.appendChild(dots);
-      reiniciar();
+      slide.appendChild(confete);
     }
-    var ancora = document.getElementById('carousel-section') ||
-      document.querySelector('.carousel-section');
-    if (ancora && ancora.parentNode) ancora.parentNode.insertBefore(section, ancora);
-    else if (document.body) document.body.insertBefore(section, document.body.firstChild);
+    var medalhao = document.createElement('div');
+    medalhao.className = 'rc-medalhao';
+    medalhao.innerHTML = '<span class="rc-halo"></span>' + (ICONES[s.icone] || ICONES.trofeu);
+    var copy = document.createElement('div');
+    copy.className = 'rc-copy';
+    var eyebrow = document.createElement('span');
+    eyebrow.className = 'rc-eyebrow'; eyebrow.textContent = s.eyebrow;
+    var titulo = document.createElement('span');
+    titulo.className = 'rc-titulo'; titulo.textContent = s.titulo;
+    copy.appendChild(eyebrow); copy.appendChild(titulo);
+    if (s.percentual != null) {
+      var progresso = document.createElement('div');
+      progresso.className = 'rc-progresso';
+      var fill = document.createElement('span');
+      fill.style.width = Math.min(100, Math.max(0, s.percentual)) + '%';
+      progresso.appendChild(fill); copy.appendChild(progresso);
+    }
+    if (s.detalhe) {
+      var detalhe = document.createElement('span');
+      detalhe.className = 'rc-detalhe'; detalhe.textContent = s.detalhe;
+      copy.appendChild(detalhe);
+    }
+    inner.appendChild(medalhao); inner.appendChild(copy);
+    slide.appendChild(inner);
+    return slide;
   }
+
+  /* Integração com o carrossel rolante existente: os slides de conquista
+     entram no #carousel-container (na frente, como as conquistas nativas
+     das páginas que já têm) e os pontos no #carousel-indicators, usando
+     as setas/autoplay do próprio carrossel. As páginas calculam o total
+     de jeitos diferentes (BANNERS, __radarBannersExibidos, slides locais),
+     então, só quando há conquista injetada, a navegação é assumida aqui
+     contando os slides reais do DOM; sem conquista, nada muda. Se a
+     página re-renderizar o carrossel (refresh dos banners), o observer
+     reinsere os slides sem duplicar. */
+  var estado = { slides: null, efetivos: [], idx: 0, injetado: false, timer: null,
+    observando: false, injetando: false, carregadoEm: Date.now() };
+
+  function containerCarrossel() {
+    return document.getElementById('carousel-container');
+  }
+  function indicadoresCarrossel() {
+    return document.getElementById('carousel-indicators');
+  }
+  function totalDom() {
+    var c = containerCarrossel();
+    return c ? c.children.length : 0;
+  }
+  function aplicar() {
+    var c = containerCarrossel();
+    if (!c || !c.children.length) return;
+    var total = c.children.length;
+    var idx = ((estado.idx % total) + total) % total;
+    c.style.transform = 'translateX(-' + idx * 100 + '%)';
+    var ind = indicadoresCarrossel();
+    if (ind) {
+      Array.prototype.forEach.call(
+        ind.querySelectorAll('.indicator-dot'), function (d, i) {
+          d.classList.toggle('active', i === idx);
+        });
+    }
+    try { currentCarouselIndex = idx; } catch (e) { /* página sem a global */ }
+  }
+  function irPara(i) {
+    var total = totalDom();
+    if (!total) return;
+    estado.idx = ((i % total) + total) % total;
+    aplicar();
+  }
+  function reiniciarAutoplay() {
+    clearInterval(estado.timer);
+    estado.timer = null;
+    if (!estado.injetado || totalDom() <= 1) return;
+    estado.timer = setInterval(function () {
+      if (document.hidden) return;
+      irPara(estado.idx + 1);
+    }, 6000);
+  }
+
+  var updateOriginal = null, updateWrapper = null;
+  function garantirPatchUpdate() {
+    if (typeof window === 'undefined') return;
+    var atual = window.updateCarrossel;
+    if (typeof atual !== 'function' || atual === updateWrapper) return;
+    updateOriginal = atual;
+    updateWrapper = function () {
+      if (estado.injetado) { aplicar(); return; }
+      return updateOriginal.apply(this, arguments);
+    };
+    try { window.updateCarrossel = updateWrapper; } catch (e) { /* sem patch */ }
+  }
+
+  function injetar() {
+    var c = containerCarrossel();
+    if (!c || !estado.slides || !estado.slides.length) return false;
+    if (c.querySelector('.rc-conquista')) {
+      estado.injetado = true; aplicar(); return true;
+    }
+    garantirPatchUpdate();
+    var textosNativos = Array.prototype.map.call(
+      c.querySelectorAll('.achievement-banner'),
+      function (el) { return el.textContent || ''; });
+    estado.efetivos = filtrarDuplicadosNativos(estado.slides, textosNativos);
+    if (!estado.efetivos.length) {
+      estado.injetado = false;
+      observar();
+      return false;
+    }
+    estado.injetando = true;
+    try {
+      var ind = indicadoresCarrossel();
+      // Placeholder de "carrossel indisponível/carregando" sem pontos:
+      // a conquista vira o slide real no lugar dele.
+      if (c.children.length === 1 && ind && !ind.children.length &&
+          !c.querySelector('img')) {
+        c.innerHTML = '';
+      }
+      var primeiro = c.firstChild;
+      estado.efetivos.forEach(function (s) {
+        c.insertBefore(criarSlide(s), primeiro);
+      });
+      if (ind) {
+        Array.prototype.forEach.call(
+          ind.querySelectorAll('.rc-dot'), function (d) { d.remove(); });
+        var primeiroDot = ind.firstChild;
+        estado.efetivos.forEach(function (s, i) {
+          var dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = 'indicator-dot rc-dot';
+          dot.setAttribute('aria-label', 'Mostrar comemoração: ' + (s.titulo || (i + 1)));
+          ind.insertBefore(dot, primeiroDot);
+        });
+      }
+    } finally {
+      estado.injetando = false;
+    }
+    estado.injetado = true;
+    aplicar();
+    reiniciarAutoplay();
+    observar();
+    return true;
+  }
+
+  function observar() {
+    if (estado.observando || typeof MutationObserver === 'undefined') return;
+    var c = containerCarrossel(), ind = indicadoresCarrossel();
+    if (!c) return;
+    estado.observando = true;
+    var obs = new MutationObserver(function () {
+      if (estado.injetando || !estado.slides || !estado.slides.length) return;
+      var cont = containerCarrossel(), ind = indicadoresCarrossel();
+      if (!cont || !cont.querySelector('.rc-conquista')) { injetar(); return; }
+      if (ind && ind.querySelectorAll('.rc-dot').length !== estado.efetivos.length) {
+        estado.injetando = true;
+        try {
+          Array.prototype.forEach.call(
+            ind.querySelectorAll('.rc-dot'), function (d) { d.remove(); });
+          var primeiroDot = ind.firstChild;
+          estado.efetivos.forEach(function (s, i) {
+            var dot = document.createElement('button');
+            dot.type = 'button';
+            dot.className = 'indicator-dot rc-dot';
+            dot.setAttribute('aria-label',
+              'Mostrar comemoração: ' + (s.titulo || (i + 1)));
+            ind.insertBefore(dot, primeiroDot);
+          });
+        } finally { estado.injetando = false; }
+        aplicar();
+      }
+    });
+    obs.observe(c, { childList: true });
+    if (ind) obs.observe(ind, { childList: true });
+  }
+
+  function montar(slides) {
+    if (!slides.length) return;
+    var c = containerCarrossel();
+    if (!c) return; // sem carrossel na página: não cria caixa separada
+    if (!document.querySelector('style[data-rc-conquista]')) {
+      var style = document.createElement('style');
+      style.setAttribute('data-rc-conquista', '');
+      style.textContent = CSS;
+      document.head.appendChild(style);
+    }
+    // Chegou logo no carregamento: conquista abre o carrossel. Chegou
+    // depois (usuário já navegando): mantém o banner que ele está vendo.
+    var idxAtual = 0;
+    try { idxAtual = currentCarouselIndex || 0; } catch (e) { idxAtual = 0; }
+    estado.slides = slides;
+    estado.idx = (Date.now() - estado.carregadoEm < 2500)
+      ? 0 : idxAtual + slides.length;
+    injetar();
+  }
+
+  // Setas e pontos do carrossel existente, só com conquista injetada.
+  if (typeof document !== 'undefined') {
+    document.addEventListener('click', function (ev) {
+      if (!estado.injetado || !ev.target || !ev.target.closest) return;
+      var prev = ev.target.closest('#prev-btn');
+      var next = ev.target.closest('#next-btn');
+      var dot = ev.target.closest('#carousel-indicators .indicator-dot');
+      var nosso = ev.target.closest('.rc-conquista');
+      if (prev || next) {
+        ev.preventDefault(); ev.stopPropagation();
+        irPara(estado.idx + (next ? 1 : -1));
+        reiniciarAutoplay();
+      } else if (dot) {
+        ev.preventDefault(); ev.stopPropagation();
+        var dots = Array.prototype.slice.call(
+          indicadoresCarrossel().querySelectorAll('.indicator-dot'));
+        irPara(dots.indexOf(dot));
+        reiniciarAutoplay();
+      } else if (nosso) {
+        // Slide de conquista não abre modal de postagem.
+        ev.stopPropagation();
+      }
+    }, true);
+  }
+  garantirPatchUpdate();
+
 
   function baseDados() {
     // Páginas ficam em vendedores/<slug>/, k8r2.../ etc.: dados/ está na raiz.
@@ -392,7 +581,8 @@
       conquistasDoConsolidado: conquistasDoConsolidado,
       conquistasDeCampanhas: conquistasDeCampanhas,
       comemoracoesDeData: comemoracoesDeData,
-      contextoDaPagina: contextoDaPagina, filtrarSlides: filtrarSlides };
+      contextoDaPagina: contextoDaPagina, filtrarSlides: filtrarSlides,
+      filtrarDuplicadosNativos: filtrarDuplicadosNativos };
   } else if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', iniciar);
   } else {
