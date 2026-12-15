@@ -23,8 +23,16 @@
  *   Faturamento (sem dataset conhecido): fallback direto, sem tentar API.
  * - catalogo_*.json e config_catalogo.json são mapeados para a API
  *   (se o backend responder 403 para o papel, cai para o JSON original).
+ * - Perf (v2), só em páginas /vendedores/: faturados pede
+ *   ?desde=YYYY-MM (13 meses atrás; cobre ano atual, semestre e Farol de
+ *   1 ano da página) e ?campos= enxutos (só os usados pela página);
+ *   aprovados/aprovadosfaturados/cotacoes idem campos enxutos (sem
+ *   desde: KPI todo-período/cotações ativas precisam do histórico);
+ *   carteiraclientes campos minimizados + aliases legados (Nome Chave,
+ *   Representante etc., sem contato/documento/endereço). Fora de
+ *   /vendedores/ (admin/raiz) nada muda: completo, sem desde/campos.
  * - Cache: nada de payload em localStorage. Só deduplicação em memória
- *   (requisições idênticas simultâneas/repetidas em até 30 s compartilham
+ *   (requisições idênticas simultâneas/repetidas em até 5 min compartilham
  *   a mesma resposta, via clone) e cache HTTP do navegador
  *   (cache:'default', para aproveitar ETag/Cache-Control curto do backend,
  *   mesmo quando a página pede no-cache/no-store).
@@ -39,8 +47,10 @@
   window.__radarApiAdapterInstalled = true;
 
   var API_BASE = 'https://radarcentrobor-2-teste.onrender.com';
-  var TIMEOUT_MS = 8000;
-  var CACHE_TTL_MS = 30000;
+  // 14 s: a página do vendedor aborta a fonte em 15 s (TIMEOUT_FONTE_MS);
+  // o adaptador precisa desistir antes p/ ainda cair no fallback JSON.
+  var TIMEOUT_MS = 14000;
+  var CACHE_TTL_MS = 5 * 60 * 1000; // dedup em memória: 5 min
   var BREAKER_MS = 60000;
 
   var originalFetch = window.fetch.bind(window);
@@ -83,6 +93,58 @@
     campanha: 'campanhas'
   };
 
+  // Campos enxutos da página do vendedor (v2). Faturados: lista fechada
+  // dos campos que a página usa (tabela/KPI/Farol/ficha). Aprovados,
+  // aprovadosfaturados e cotações: colunas da tabela/KPI + Vendedor
+  // (filtro por nome/código na página) + aliases de identidade/cidade
+  // usados na resolução da ficha. Carteira: minimizados (snake_case do
+  // BD) + aliases legados que a página lê (Representante filtra a
+  // carteira; Nome Chave/Nome/Razão Social/Código/Cidade/UF/ATivo/
+  // Inativo montam Farol e ficha) — sem contato, documento ou endereço.
+  var VENDEDOR_CAMPOS = {
+    faturados: ['Data', 'Nome Chave', 'Empresa', 'Cliente', 'Razão Social',
+      'Produto', 'Descrição', 'Quantidade', 'Qtd', 'Valor Mercadoria',
+      'Total Bruto', 'Valor Total', 'Cod. Vendedor', 'Vendedor',
+      'Código de pedido', 'Nota Fiscal', 'Pedido', 'NF', 'Cidade', 'UF'],
+    aprovados: ['Data', 'Competência', 'Cliente', 'Nome Chave',
+      'Razão Social', 'Empresa', 'Produto', 'Descrição', 'Descricao',
+      'Quantidade', 'Qtd', 'Total Bruto', 'Total Líquido', 'Valor Total',
+      'Vendedor', 'Cod. Vendedor', 'Cidade', 'UF', 'Município',
+      'Código de pedido', 'Pedido', 'Nº Pedido'],
+    aprovadosfaturados: ['Data', 'Competência', 'Cliente', 'Nome Chave',
+      'Razão Social', 'Empresa', 'Produto', 'Descrição', 'Descricao',
+      'Quantidade', 'Qtd', 'Total Bruto', 'Total Líquido', 'Valor Total',
+      'Vendedor', 'Cod. Vendedor', 'Cidade', 'UF', 'Município',
+      'Código de pedido', 'Pedido', 'Nº Pedido'],
+    cotacoes: ['Número', 'Data Criação', 'Data de Criação', 'Razão Social',
+      'Cliente', 'Nome Chave', 'Empresa', 'Valor Total', 'Situação Versão',
+      'Vendedor', 'Cod. Vendedor', 'Cidade', 'UF', 'Município'],
+    carteiraclientes: ['seller_code', 'cliente', 'razao_social', 'nome',
+      'nome_chave', 'codigo_cliente', 'representante', 'cidade', 'uf',
+      'pais', 'segmento', 'situacao', 'ativo', 'tipo_pessoa', 'grupo',
+      'data', 'ultima_compra', 'ultima_interacao',
+      'Cliente', 'Nome Chave', 'Nome/Razão Social', 'Razão Social',
+      'Código', 'Codigo', 'Representante', 'Cidade', 'UF', 'Município',
+      'País', 'Ramo', 'ATivo/Inativo', 'Física/Juridica', 'Dt.Cadastro']
+  };
+
+  function isVendedorPage() {
+    var path = '';
+    try { path = new URL(window.location.href).pathname; } catch (_) {
+      path = String((window.location && window.location.pathname) || '');
+    }
+    return path.indexOf('/vendedores/') !== -1;
+  }
+
+  // YYYY-MM de 13 meses atrás (mês corrente - 13).
+  function desde13Meses(ref) {
+    var d = ref || new Date();
+    var total = d.getFullYear() * 12 + d.getMonth() - 13;
+    var ano = Math.floor(total / 12);
+    var mes = total - ano * 12 + 1;
+    return ano + '-' + (mes < 10 ? '0' : '') + mes;
+  }
+
   function normalizeName(raw) {
     var name = String(raw || '').trim().toLowerCase();
     try { name = decodeURIComponent(name); } catch (_) {}
@@ -123,9 +185,22 @@
       else dataset = name; // inclui catalogo_* e config_catalogo
     }
 
+    var params = [];
+    if (sellerCode) params.push('seller_code=' + encodeURIComponent(sellerCode));
+    var desde = null;
+    var campos = null;
+    if (isVendedorPage() && VENDEDOR_CAMPOS[dataset]) {
+      campos = VENDEDOR_CAMPOS[dataset];
+      if (dataset === 'faturados') {
+        desde = desde13Meses();
+        params.push('desde=' + encodeURIComponent(desde));
+      }
+      params.push('campos=' + encodeURIComponent(campos.join(',')));
+    }
     var apiUrl = API_BASE + '/api/compat/dados/' + dataset + '.json' +
-      (sellerCode ? '?seller_code=' + encodeURIComponent(sellerCode) : '');
-    return { dataset: dataset, sellerCode: sellerCode, apiUrl: apiUrl };
+      (params.length ? '?' + params.join('&') : '');
+    return { dataset: dataset, sellerCode: sellerCode, desde: desde,
+             campos: campos, apiUrl: apiUrl };
   }
 
   // ---- estado em memória (nada em localStorage) ----
@@ -324,5 +399,7 @@
   }
 
   // Exposto só para teste/diagnóstico (sem dados).
-  window.RadarApiAdapter = { version: 1, mapUrl: mapUrl, apiBase: API_BASE };
+  window.RadarApiAdapter = { version: 2, mapUrl: mapUrl, apiBase: API_BASE,
+    timeoutMs: TIMEOUT_MS, cacheTtlMs: CACHE_TTL_MS,
+    desde13Meses: desde13Meses, vendedorCampos: VENDEDOR_CAMPOS };
 })();
