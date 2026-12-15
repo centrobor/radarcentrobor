@@ -23,6 +23,12 @@
  *   Faturamento (sem dataset conhecido): fallback direto, sem tentar API.
  * - catalogo_*.json e config_catalogo.json são mapeados para a API
  *   (se o backend responder 403 para o papel, cai para o JSON original).
+ * Perf (v5): watchdog por progresso/estilo computado (overlay
+ * oculto por CSS nao dispara aviso); token vinculado ao usuario
+ * legado (radar_usuario) — token de outro vendedor/ADM nunca e
+ * reusado em outra pagina; reconexao automatica pelo cadastro
+ * provisorio sem pedir senha; aviso de sessao so com 401 confirmado
+ * apos reconexao; timeout tenta de novo sem pedir login.
  * Perf (v3): sessão legada via Bearer (cookie cross-site de terceiro
  * pode ser bloqueado; login guarda legacy_token, chamadas mandam
  * Authorization); ranking da equipe vem agregado de
@@ -63,20 +69,48 @@
 
   var originalFetch = window.fetch.bind(window);
   var TOKEN_KEY = 'radar_api_legacy_token';
+  function legacyUser() {
+    try {
+      if (window.localStorage &&
+          window.localStorage.getItem('radar_logged_out') === 'true') return null;
+      var raw = window.localStorage &&
+        window.localStorage.getItem('radar_usuario');
+      var u = raw ? JSON.parse(raw) : null;
+      if (!u) return null;
+      return { id: u.id != null ? String(u.id) : '',
+        email: String(u.email || '').trim().toLowerCase(),
+        nome: String(u.nome_usuario || '').trim().toLowerCase() };
+    } catch (_) { return null; }
+  }
+  function tokenOwnerMatches(owner) {
+    var u = legacyUser();
+    if (!u) return true; // pagina de login: token nasce do submit
+    if (!owner) return false; // token antigo sem dono: nao reusar
+    return (!!owner.email && owner.email === u.email) ||
+      (!!owner.id && owner.id === u.id) ||
+      (!!owner.nome && owner.nome === u.nome);
+  }
   function storedToken() {
     try {
       var raw = window.localStorage && window.localStorage.getItem(TOKEN_KEY);
       if (!raw) return null;
       var data = JSON.parse(raw);
       if (!data || !data.token || (data.exp && data.exp < Date.now())) return null;
+      if (!tokenOwnerMatches(data.owner)) return null;
       return data.token;
     } catch (_) { return null; }
   }
-  function saveToken(token, exp) {
+  function saveToken(token, exp, owner) {
     try {
       if (window.localStorage && token) {
-        window.localStorage.setItem(TOKEN_KEY,
-          JSON.stringify({ token: token, exp: exp || (Date.now() + 8 * 3600000) }));
+        var u = owner || legacyUser() || {};
+        window.localStorage.setItem(TOKEN_KEY, JSON.stringify({
+          token: token,
+          exp: exp || (Date.now() + 30 * 24 * 3600000),
+          owner: { id: u.id != null ? String(u.id) : '',
+            email: String(u.email || '').trim().toLowerCase(),
+            nome: String(u.nome || u.nome_usuario || '').trim().toLowerCase() }
+        }));
       }
     } catch (_) {}
   }
@@ -98,7 +132,7 @@
      e gerada, atualizacao detectada (ETag mudou) e, se a sessao do
      banco nao confirmar, login inline (senha do Radar 2) sem sair
      da pagina — ADM logado no antigo nao fica em loop de aviso. */
-  var cardState = { pending: 0, done: 0, total: 0, errors: 0,
+  var cardState = { pending: 0, done: 0, total: 0, errors: 0, lastProgress: Date.now(),
     updated: false, hideTimer: null, loginShown: false };
   function cardEl() {
     var el = document.getElementById('radar-status-card');
@@ -158,12 +192,13 @@
     el.querySelector('.rsc-bar i').style.width = (done ? 100 : pct) + '%';
   }
   function cardStart() {
-    cardState.pending++; cardState.total++;
+    cardState.pending++; cardState.total++; cardState.lastProgress = Date.now();
     clearTimeout(cardState.hideTimer);
     cardRender('Consultando banco de dados…',
       cardState.done + ' de ' + cardState.total + ' fontes · gerando a página');
   }
   function cardFinish(ok, updated) {
+    cardState.lastProgress = Date.now();
     cardState.pending = Math.max(0, cardState.pending - 1);
     cardState.done++;
     if (!ok) cardState.errors++;
@@ -236,11 +271,18 @@
     });
   }
   function mostrarAviso(mensagem) {
-    cardState.loginShown = true;
     cardRender('Aviso', mensagem, true);
+    clearTimeout(cardState.hideTimer);
+    cardState.hideTimer = setTimeout(function () {
+      var el = document.getElementById('radar-status-card');
+      if (el && !cardState.loginShown) el.classList.add('rsc-hide');
+    }, 6000);
   }
 
   var SELLER_FILES = {
+    faturados_dimas: '2',
+    faturados_helio: '3',
+    faturados_fabiano: '24',
     faturados_fabio: '33',
     faturados_matheus: '49',
     faturados_lorena: '51',
@@ -443,10 +485,22 @@
       if (resp.status === 401) { breakerUntil = now() + BREAKER_MS; clearToken(); return null; }
       if (!resp.ok) return null;
       return resp.json().then(function (data) {
-        if (data && data.legacy_token) {
-          saveToken(data.legacy_token, data.legacy_token_expires_at);
-        }
         var user = (data && data.user) || data || {};
+        var owner = { id: user.seller_code != null ? String(user.seller_code) : '',
+          email: String(user.email || '').trim().toLowerCase(),
+          nome: String(user.name || '').trim().toLowerCase() };
+        var legado = legacyUser();
+        if (legado && (legado.email || legado.id) &&
+            !tokenOwnerMatches(owner) &&
+            !(legado.id && owner.id &&
+              legado.id.replace(/^0+(?=\d)/, '') ===
+                owner.id.replace(/^0+(?=\d)/, ''))) {
+          clearToken(); sessionPromise = null;
+          return null;
+        }
+        if (data && data.legacy_token) {
+          saveToken(data.legacy_token, data.legacy_token_expires_at, owner);
+        }
         var role = String(user.role || '').toLowerCase();
         return {
           broad: role === 'admin' || role === 'coordenador',
@@ -526,7 +580,7 @@
     var promise = fetchWithTimeout(mapped.apiUrl, {
       method: 'GET',
       credentials: 'include',
-      cache: 'default', // aproveita ETag/Cache-Control curto do backend
+      cache: 'no-cache', // revalida ETag; nunca reusar resposta de outro usuario
       headers: authHeaders({ Accept: 'application/json' })
     }).then(function (resp) {
       if (!resp.ok) {
@@ -555,7 +609,7 @@
   function fetchRanking() {
     if (rankingPromise) return rankingPromise;
     rankingPromise = fetchWithTimeout(API_BASE + '/api/compat/ranking.json', {
-      method: 'GET', credentials: 'include', cache: 'default',
+      method: 'GET', credentials: 'include', cache: 'no-cache',
       headers: authHeaders({ Accept: 'application/json' })
     }).then(function (resp) {
       if (!resp.ok) throw new Error('ranking ' + resp.status);
@@ -600,6 +654,52 @@
     });
   }
 
+  var ensurePromise = null;
+  function autoReconnect() {
+    var legado = legacyUser();
+    if (!legado || (!legado.email && !legado.nome)) return Promise.resolve(false);
+    var cadastroUrl = new URL(
+      (isVendedorPage() ? '../../dados/cadastro.json'
+        : /\/k8r2m5x9p1w7_[^/]+\//.test(window.location.pathname)
+          ? '../dados/cadastro.json' : 'dados/cadastro.json'),
+      window.location.href).href;
+    return originalFetch(cadastroUrl, { cache: 'no-cache' })
+      .then(function (resp) { return resp.ok ? resp.json() : null; })
+      .then(function (usuarios) {
+        if (!Array.isArray(usuarios)) return false;
+        var alvo = null;
+        for (var i = 0; i < usuarios.length; i++) {
+          var u = usuarios[i] || {};
+          if ((legado.email &&
+                String(u.email || '').trim().toLowerCase() === legado.email) ||
+              (legado.nome &&
+                String(u.nome_usuario || '').trim().toLowerCase() === legado.nome)) {
+            alvo = u; break;
+          }
+        }
+        if (!alvo || !alvo.senha) return false;
+        return parallelLogin(alvo.email || alvo.nome_usuario, alvo.senha);
+      }).catch(function () { return false; });
+  }
+  function ensureSession() {
+    if (ensurePromise) return ensurePromise;
+    ensurePromise = probeSession().then(function (session) {
+      if (session) return session;
+      breakerUntil = 0; sessionPromise = null;
+      return autoReconnect().then(function (ok) {
+        if (!ok) return null;
+        breakerUntil = 0; sessionPromise = null;
+        return probeSession();
+      });
+    }).then(function (session) {
+      if (!session) {
+        setTimeout(function () { ensurePromise = null; }, 30000);
+      }
+      return session;
+    }).catch(function () { ensurePromise = null; return null; });
+    return ensurePromise;
+  }
+
   window.fetch = function (input, init) {
     var urlString = typeof input === 'string' ? input
       : (input && input.url) || String(input);
@@ -611,14 +711,18 @@
     if (!mapped) return originalFetch(input, init);
     // Dataset gigante em página de vendedor: fallback JSON é o que
     // travava (>60s, ~92 MB). Sem API, [] + aviso — nunca o JSON.
-    var gigante = !!GIANT_DATASETS[mapped.dataset]; // ADM idem: BD, nunca JSON gigante
-    var fallback = function () {
-      if (gigante) { avisoSessao(); return Promise.resolve(emptyArrayResponse()); }
+    var gigante = !!GIANT_DATASETS[mapped.dataset];
+    var fallback = function (err) {
+      if (gigante) {
+        // Login inline SO com sessao confirmada invalida apos
+        // reconexao automatica; timeout/5xx nao pede senha.
+        if (err && err.sessionInvalid) avisoSessao();
+        else if (err) mostrarAviso('Banco demorando para responder. ' +
+          'A página segue utilizável; atualize em instantes.');
+        return Promise.resolve(emptyArrayResponse());
+      }
       return originalFetch(input, init);
     };
-    if (breakerUntil > now()) return fallback();
-    var failedUntil = datasetFailure.get(mapped.dataset);
-    if (failedUntil && failedUntil > now()) return fallback();
     cardStart();
     var tracked = function (promise) {
       return promise.then(function (resp) {
@@ -626,21 +730,41 @@
         return resp;
       }, function (err) { cardFinish(false); throw err; });
     };
-    if (mapped.pedidosCompra) return tracked(pedidosFetch()).catch(fallback);
-
-    if (mapped.sellerCode) {
-      return probeSession().then(function (session) {
-        if (session && !session.broad && session.sellerCode &&
-            session.sellerCode !== mapped.sellerCode) {
-          // Outro vendedor: ranking agregado vira 1 linha sintética do
-          // mês (KPI/ranking certos, bytes mínimos, sem detalhe).
-          return rankingRowResponse(mapped.sellerCode).then(function (r) { cardFinish(true); return r; });
-        }
-        if (breakerUntil > now()) { cardFinish(false); return fallback(); }
-        return tracked(apiFetch(mapped)).catch(fallback);
+    var attempt = function () {
+      if (mapped.pedidosCompra) return pedidosFetch();
+      return apiFetch(mapped);
+    };
+    var run = function () {
+      return attempt().catch(function (err) {
+        var retryable = err && (err.name === 'TimeoutError' ||
+          err.status === 401 || err.status >= 500);
+        if (!retryable) throw err;
+        breakerUntil = 0;
+        datasetFailure.delete(mapped.dataset);
+        var prep = err.status === 401
+          ? ensureSession().then(function (session) {
+              if (!session) {
+                var e = new Error('sessao invalida'); e.sessionInvalid = true;
+                throw e;
+              }
+            })
+          : new Promise(function (r) { setTimeout(r, 1200); });
+        return prep.then(attempt);
       });
-    }
-    return tracked(apiFetch(mapped)).catch(fallback);
+    };
+    return ensureSession().then(function (session) {
+      if (!session && gigante) {
+        cardFinish(false);
+        var e = new Error('sessao invalida'); e.sessionInvalid = true;
+        return fallback(e);
+      }
+      if (mapped.sellerCode && session && !session.broad &&
+          session.sellerCode && session.sellerCode !== mapped.sellerCode) {
+        return rankingRowResponse(mapped.sellerCode)
+          .then(function (r) { cardFinish(true); return r; });
+      }
+      return tracked(run()).catch(fallback);
+    });
   };
 
   // ---- login paralelo (somente página com #login-form, a raiz) ----
@@ -737,16 +861,31 @@
           '.carousel-slide{content-visibility:auto}';
         document.head.appendChild(style);
       }
-      // Watchdog: indicador Carregando preso >18s some com aviso.
-      var inicio = Date.now();
+      // Watchdog por progresso e estilo computado: overlay oculto
+      // por CSS (display:none !important) nunca dispara aviso; com
+      // fontes carregando/progredindo nao interrompe nada.
       var timer = setInterval(function () {
         var overlay = document.getElementById &&
           document.getElementById('loading-overlay');
-        var visivel = overlay && !overlay.classList.contains('hidden') &&
-          overlay.style.display !== 'none';
-        if (!visivel) { clearInterval(timer); return; }
-        if (Date.now() - inicio > 18000) {
+        if (!overlay) { clearInterval(timer); return; }
+        var visivel = false;
+        try {
+          var cs = window.getComputedStyle(overlay);
+          visivel = cs.display !== 'none' && cs.visibility !== 'hidden' &&
+            Number(cs.opacity || 1) > 0;
+        } catch (_) {
+          visivel = !overlay.classList.contains('hidden') &&
+            overlay.style.display !== 'none';
+        }
+        if (!visivel) return;
+        if (cardState.pending === 0) {
           overlay.classList.add('hidden');
+          overlay.style.display = 'none';
+          return;
+        }
+        if (Date.now() - cardState.lastProgress > 60000) {
+          overlay.classList.add('hidden');
+          overlay.style.display = 'none';
           mostrarAviso('O carregamento demorou demais e foi interrompido ' +
             'para não travar a página.');
           clearInterval(timer);
@@ -769,7 +908,7 @@
   }
 
   // Exposto só para teste/diagnóstico (sem dados).
-  window.RadarApiAdapter = { version: 4, mapUrl: mapUrl, apiBase: API_BASE,
+  window.RadarApiAdapter = { version: 5, mapUrl: mapUrl, apiBase: API_BASE,
     timeoutMs: TIMEOUT_MS, cacheTtlMs: CACHE_TTL_MS,
     desde13Meses: desde13Meses, vendedorCampos: VENDEDOR_CAMPOS };
 })();
