@@ -23,6 +23,14 @@
  *   Faturamento (sem dataset conhecido): fallback direto, sem tentar API.
  * - catalogo_*.json e config_catalogo.json são mapeados para a API
  *   (se o backend responder 403 para o papel, cai para o JSON original).
+ * MODO JSON TRAVADO (v8, 16/12/2026, decisao do Edu): portal antigo
+ * NAO chama a API/TiDB em nenhuma pagina (nem adm, nem login
+ * paralelo). Dataset conhecido e servido do JSON local de dados/
+ * (atualizado pelo Dzyon/OpenSheet); se o arquivo local faltar ou
+ * falhar, cai para a URL original (OpenSheet/JSON). Aba faturados
+ * (sem dados/faturados.json) e abas desconhecidas seguem na URL
+ * original (OpenSheet, sem tocar o BD). Para reverter: trocar
+ * MODO_JSON_TRAVADO para false, subir ?v= nas paginas e publicar.
  * Contingencia (v7, 16/12/2026): BD do Radar 2 fora (cota TiDB).
  * Sonda curta (3 s); API fora (timeout/rede/5xx) marca "down" por
  * 5 min na sessao e TODOS os datasets — inclusive os gigantes —
@@ -70,7 +78,27 @@
   if (window.__radarApiAdapterInstalled) return;
   window.__radarApiAdapterInstalled = true;
 
+  // v8: trava JSON permanente (Edu, 16/12/2026) — poupar quota TiDB.
+  // Reverter = false aqui + bump do ?v= do script nas 13 paginas.
+  var MODO_JSON_TRAVADO = true;
   var API_BASE = 'https://radarcentrobor-2-teste.onrender.com';
+  // Base de dados/ derivada do src deste script (assets/ -> ../dados/).
+  var BASE_DADOS = null;
+  try {
+    var scriptSrc = document.currentScript && document.currentScript.src;
+    if (scriptSrc) BASE_DADOS = new URL('../dados/', scriptSrc).href;
+  } catch (_) {}
+  // Datasets com arquivo local em dados/ (conferido 16/12/2026).
+  // Fora da lista (faturados, campanhas, catalogo via aba): URL original.
+  var LOCAL_DATASETS = {
+    apresentacao: 1, aprovados: 1, aprovadosfaturados: 1, atalhos: 1,
+    banners: 1, banners_recep: 1, campanha_clientes_inativos: 1,
+    campanhas_especiais: 1, carteiraclientes: 1, comemorar: 1,
+    config_catalogo: 1, cotacoes: 1, dolar: 1, informacoes: 1,
+    meta_faturamento: 1, meta_faturamento_consolidado_meses: 1,
+    metas: 1, painel: 1, pedidos: 1, postagens: 1,
+    postagens_recep: 1, video: 1
+  };
   // v7 contingencia: sonda curta p/ cair no JSON sem estourar o
   // timeout da pagina (9-15 s). API sadia e quente responde bem
   // abaixo disso; cold start/fora = JSON original nesta pagina.
@@ -820,6 +848,21 @@
 
     var mapped = mapUrl(urlString);
     if (!mapped) return originalFetch(input, init);
+    if (MODO_JSON_TRAVADO) {
+      // Zero API/TiDB: dataset com JSON local le de dados/; se o
+      // arquivo faltar/falhar, URL original (OpenSheet/JSON).
+      var jaLocal = /\/dados\/[^/]+\.json($|\?)/i.test(urlString);
+      if (!jaLocal && BASE_DADOS && LOCAL_DATASETS[mapped.dataset]) {
+        var localUrl = BASE_DADOS + mapped.dataset + '.json';
+        return originalFetch(localUrl, { cache: 'no-cache' })
+          .then(function (resp) {
+            if (resp.ok) return resp;
+            return originalFetch(input, init);
+          })
+          .catch(function () { return originalFetch(input, init); });
+      }
+      return originalFetch(input, init);
+    }
     // Dataset gigante em página de vendedor: fallback JSON é o que
     // travava (>60s, ~92 MB). Sem API, [] + aviso — nunca o JSON.
     var gigante = !!GIANT_DATASETS[mapped.dataset];
@@ -923,6 +966,7 @@
     }).catch(function () { return false; });
   }
   function parallelLogin(identifier, password) {
+    if (MODO_JSON_TRAVADO) return Promise.resolve(false);
     // Nao bloqueia o login antigo. Tenta identificador resolvido
     // (e-mail/codigo do cadastro) e o digitado; senha com trim igual
     // ao login antigo. ADM cuja senha do Radar 2 difere da legada
@@ -1020,7 +1064,8 @@
   }
 
   // Exposto só para teste/diagnóstico (sem dados).
-  window.RadarApiAdapter = { version: 7, mapUrl: mapUrl, apiBase: API_BASE,
+  window.RadarApiAdapter = { version: 8, modoJsonTravado: MODO_JSON_TRAVADO,
+    mapUrl: mapUrl, apiBase: API_BASE,
     timeoutMs: TIMEOUT_MS, cacheTtlMs: CACHE_TTL_MS,
     desde13Meses: desde13Meses, vendedorCampos: VENDEDOR_CAMPOS };
 })();
