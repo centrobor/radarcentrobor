@@ -23,6 +23,14 @@
  *   Faturamento (sem dataset conhecido): fallback direto, sem tentar API.
  * - catalogo_*.json e config_catalogo.json são mapeados para a API
  *   (se o backend responder 403 para o papel, cai para o JSON original).
+ * Contingencia (v7, 16/12/2026): BD do Radar 2 fora (cota TiDB).
+ * Sonda curta (3 s); API fora (timeout/rede/5xx) marca "down" por
+ * 5 min na sessao e TODOS os datasets — inclusive os gigantes —
+ * voltam para a URL original (JSON/OpenSheet de dados/, atualizado
+ * pelo Dzyon), sem retry que estoure o timeout da pagina. Sessao
+ * invalida com API no ar mantem o comportamento anterior ([] +
+ * aviso de login nos gigantes). Quando o BD voltar, a sonda passa
+ * e a API volta sozinha.
  * Perf (v6): card de status "nuvem" com icone animado por estado
  * (consultando/gerando/atualizacao/erro) e certinho animado ao concluir.
  * Perf (v5): watchdog por progresso/estilo computado (overlay
@@ -63,9 +71,26 @@
   window.__radarApiAdapterInstalled = true;
 
   var API_BASE = 'https://radarcentrobor-2-teste.onrender.com';
-  // 14 s: a página do vendedor aborta a fonte em 15 s (TIMEOUT_FONTE_MS);
-  // o adaptador precisa desistir antes p/ ainda cair no fallback JSON.
-  var TIMEOUT_MS = 14000;
+  // v7 contingencia: sonda curta p/ cair no JSON sem estourar o
+  // timeout da pagina (9-15 s). API sadia e quente responde bem
+  // abaixo disso; cold start/fora = JSON original nesta pagina.
+  var TIMEOUT_MS = 3500;
+  var API_DOWN_MS = 5 * 60 * 1000;
+  var apiDownUntil = 0;
+  try {
+    apiDownUntil = Number(window.sessionStorage &&
+      window.sessionStorage.getItem('radar_api_down_until')) || 0;
+  } catch (_) {}
+  function apiDown() { return apiDownUntil > Date.now(); }
+  function markApiDown() {
+    apiDownUntil = Date.now() + API_DOWN_MS;
+    try {
+      if (window.sessionStorage) {
+        window.sessionStorage.setItem('radar_api_down_until',
+          String(apiDownUntil));
+      }
+    } catch (_) {}
+  }
   var CACHE_TTL_MS = 5 * 60 * 1000; // dedup em memória: 5 min
   var BREAKER_MS = 60000;
 
@@ -564,7 +589,7 @@
       headers: authHeaders({ Accept: 'application/json' })
     }).then(function (resp) {
       if (resp.status === 401) { breakerUntil = now() + BREAKER_MS; clearToken(); return null; }
-      if (!resp.ok) return null;
+      if (!resp.ok) { if (resp.status >= 500) markApiDown(); return null; }
       return resp.json().then(function (data) {
         var user = (data && data.user) || data || {};
         var owner = { id: user.seller_code != null ? String(user.seller_code) : '',
@@ -589,6 +614,7 @@
         };
       }).catch(function () { return null; });
     }).catch(function (err) {
+      markApiDown();
       if (err && err.name !== 'TimeoutError') breakerUntil = now() + BREAKER_MS;
       // Falha transitória: permite nova sonda depois do breaker.
       setTimeout(function () { sessionPromise = null; }, BREAKER_MS);
@@ -667,7 +693,10 @@
       if (!resp.ok) {
         responseCache.delete(mapped.apiUrl);
         if (resp.status === 401) { breakerUntil = now() + BREAKER_MS; clearToken(); }
-        else datasetFailure.set(mapped.dataset, now() + BREAKER_MS);
+        else {
+          datasetFailure.set(mapped.dataset, now() + BREAKER_MS);
+          if (resp.status >= 500) markApiDown();
+        }
         var err = new Error('radar-api-adapter: API ' + resp.status);
         err.status = resp.status;
         throw err;
@@ -675,8 +704,8 @@
       return resp;
     }, function (err) {
       responseCache.delete(mapped.apiUrl);
+      markApiDown();
       // Erro de rede/CORS: não insistir em cada dataset desta página.
-      // Timeout isolado (ex.: cold start) não abre o breaker.
       if (err && err.name !== 'TimeoutError' && err.name !== 'AbortError') {
         breakerUntil = now() + BREAKER_MS;
       }
@@ -766,6 +795,7 @@
     if (ensurePromise) return ensurePromise;
     ensurePromise = probeSession().then(function (session) {
       if (session) return session;
+      if (apiDown()) return null;
       breakerUntil = 0; sessionPromise = null;
       return autoReconnect().then(function (ok) {
         if (!ok) return null;
@@ -794,16 +824,16 @@
     // travava (>60s, ~92 MB). Sem API, [] + aviso — nunca o JSON.
     var gigante = !!GIANT_DATASETS[mapped.dataset];
     var fallback = function (err) {
-      if (gigante) {
-        // Login inline SO com sessao confirmada invalida apos
-        // reconexao automatica; timeout/5xx nao pede senha.
-        if (err && err.sessionInvalid) avisoSessao();
-        else if (err) mostrarAviso('Nuvem demorando para responder. ' +
-          'A página segue utilizável; atualize em instantes.');
+      if (gigante && err && err.sessionInvalid && !apiDown()) {
+        // API no ar, sessao invalida: mantem [] + login inline.
+        avisoSessao();
         return Promise.resolve(emptyArrayResponse());
       }
+      // Contingencia v7: API fora -> JSON/OpenSheet original,
+      // inclusive dataset gigante (dados de hoje do Dzyon).
       return originalFetch(input, init);
     };
+    if (apiDown()) return originalFetch(input, init);
     cardStart();
     var tracked = function (promise) {
       return promise.then(function (resp) {
@@ -817,8 +847,7 @@
     };
     var run = function () {
       return attempt().catch(function (err) {
-        var retryable = err && (err.name === 'TimeoutError' ||
-          err.status === 401 || err.status >= 500);
+        var retryable = err && err.status === 401;
         if (!retryable) throw err;
         breakerUntil = 0;
         datasetFailure.delete(mapped.dataset);
@@ -829,16 +858,18 @@
                 throw e;
               }
             })
-          : new Promise(function (r) { setTimeout(r, 1200); });
+          : Promise.resolve();
         return prep.then(attempt);
       });
     };
     return ensureSession().then(function (session) {
       if (!session && gigante) {
         cardFinish(false);
+        if (apiDown()) return fallback(new Error('api fora'));
         var e = new Error('sessao invalida'); e.sessionInvalid = true;
         return fallback(e);
       }
+      if (apiDown()) { cardFinish(false); return fallback(new Error('api fora')); }
       if (mapped.sellerCode && session && !session.broad &&
           session.sellerCode && session.sellerCode !== mapped.sellerCode) {
         return rankingRowResponse(mapped.sellerCode)
@@ -989,7 +1020,7 @@
   }
 
   // Exposto só para teste/diagnóstico (sem dados).
-  window.RadarApiAdapter = { version: 6, mapUrl: mapUrl, apiBase: API_BASE,
+  window.RadarApiAdapter = { version: 7, mapUrl: mapUrl, apiBase: API_BASE,
     timeoutMs: TIMEOUT_MS, cacheTtlMs: CACHE_TTL_MS,
     desde13Meses: desde13Meses, vendedorCampos: VENDEDOR_CAMPOS };
 })();
