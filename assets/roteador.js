@@ -171,10 +171,15 @@
     mostrarSplash(cfg.mensagem || PADRAO.mensagem,
       'Verificando o servidor… na primeira abertura do dia pode ' +
       'levar até 1 minuto.');
+    var extra = overlay.querySelector('#roteador-extra');
     if (aviso) {
-      var extra = overlay.querySelector('#roteador-extra');
       extra.textContent = (aviso.titulo ? aviso.titulo + ' — ' : '') +
         (aviso.mensagem || '');
+    } else {
+      /* PWA oficial (Edu 16/12): orienta sem bloquear a entrada. */
+      extra.textContent = 'Novo app oficial: ao abrir o Radar, instale ' +
+        'o app no celular/computador quando ele oferecer — depois é só ' +
+        'abrir pelo ícone novo.';
     }
     var esperaAviso = aviso
       ? new Promise(function (r) {
