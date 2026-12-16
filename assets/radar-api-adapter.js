@@ -852,7 +852,9 @@
       // Zero API/TiDB: dataset com JSON local le de dados/; se o
       // arquivo faltar/falhar, URL original (OpenSheet/JSON).
       var jaLocal = /\/dados\/[^/]+\.json($|\?)/i.test(urlString);
-      if (!jaLocal && BASE_DADOS && LOCAL_DATASETS[mapped.dataset]) {
+      var temLocal = LOCAL_DATASETS[mapped.dataset] ||
+        mapped.dataset.indexOf('catalogo_') === 0;
+      if (!jaLocal && BASE_DADOS && temLocal) {
         var localUrl = BASE_DADOS + mapped.dataset + '.json';
         return originalFetch(localUrl, { cache: 'no-cache' })
           .then(function (resp) {
