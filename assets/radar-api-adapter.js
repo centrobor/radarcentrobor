@@ -23,7 +23,13 @@
  *   Faturamento (sem dataset conhecido): fallback direto, sem tentar API.
  * - catalogo_*.json e config_catalogo.json são mapeados para a API
  *   (se o backend responder 403 para o papel, cai para o JSON original).
- * MODO JSON TRAVADO (v8, 16/12/2026, decisao do Edu): portal antigo
+ * MODO JSON TRAVADO (v8, 16/12/2026, decisao do Edu)
+ * Cache (v9, 18/12/2026): numeros antigos presos no cache local de
+ * alguns usuarios. Purga unica das chaves radar_cache_* do
+ * localStorage (so cache de dados; login/preferencias intactos) +
+ * cache-buster por janela de 15 min nos JSONs locais: dentro da
+ * janela o cache HTTP e reusado (parcimonia, zero quota - arquivo
+ * estatico do GitHub Pages); virada a janela, baixa fresco.: portal antigo
  * NAO chama a API/TiDB em nenhuma pagina (nem adm, nem login
  * paralelo). Dataset conhecido e servido do JSON local de dados/
  * (atualizado pelo Dzyon/OpenSheet); se o arquivo local faltar ou
@@ -78,6 +84,7 @@
   if (window.__radarApiAdapterInstalled) return;
   window.__radarApiAdapterInstalled = true;
 
+  // v9: purga unica do cache de dados + buster por janela (18/12/2026).
   // v8: trava JSON permanente (Edu, 16/12/2026) — poupar quota TiDB.
   // Reverter = false aqui + bump do ?v= do script nas 13 paginas.
   var MODO_JSON_TRAVADO = true;
@@ -124,6 +131,29 @@
 
   var originalFetch = window.fetch.bind(window);
   var TOKEN_KEY = 'radar_api_legacy_token';
+  // v9: uma unica vez por maquina, apaga o cache de dados preso
+  // (radar_cache_v3:* etc.) para a pagina reler os JSONs atuais.
+  // Nao toca login (radar_usuario), preferencias nem notificacoes.
+  try {
+    if (window.localStorage &&
+        window.localStorage.getItem('radar_cache_purge_v9') !== '1') {
+      var apagar = [];
+      for (var i = 0; i < window.localStorage.length; i++) {
+        var chave = window.localStorage.key(i);
+        if (chave && chave.indexOf('radar_cache_') === 0 &&
+            chave !== 'radar_cache_purge_v9') apagar.push(chave);
+      }
+      apagar.forEach(function (chave) {
+        window.localStorage.removeItem(chave);
+      });
+      window.localStorage.setItem('radar_cache_purge_v9', '1');
+    }
+  } catch (_) {}
+  // Janela de 15 min: mesma URL (cache HTTP) dentro da janela,
+  // URL nova na virada (dado fresco sem gastar quota).
+  function janelaCache() {
+    return Math.floor(Date.now() / (15 * 60 * 1000));
+  }
   function legacyUser() {
     try {
       if (window.localStorage &&
@@ -854,8 +884,19 @@
       var jaLocal = /\/dados\/[^/]+\.json($|\?)/i.test(urlString);
       var temLocal = LOCAL_DATASETS[mapped.dataset] ||
         mapped.dataset.indexOf('catalogo_') === 0;
+      if (jaLocal && temLocal) {
+        // URL local direta: mesma janela de 15 min, sem cache preso.
+        var direta = urlString.split('?')[0] + '?v=' + janelaCache();
+        return originalFetch(direta, { cache: 'no-cache' })
+          .then(function (resp) {
+            if (resp.ok) return resp;
+            return originalFetch(input, init);
+          })
+          .catch(function () { return originalFetch(input, init); });
+      }
       if (!jaLocal && BASE_DADOS && temLocal) {
-        var localUrl = BASE_DADOS + mapped.dataset + '.json';
+        var localUrl = BASE_DADOS + mapped.dataset + '.json?v=' +
+          janelaCache();
         return originalFetch(localUrl, { cache: 'no-cache' })
           .then(function (resp) {
             if (resp.ok) return resp;
@@ -1066,7 +1107,7 @@
   }
 
   // Exposto só para teste/diagnóstico (sem dados).
-  window.RadarApiAdapter = { version: 8, modoJsonTravado: MODO_JSON_TRAVADO,
+  window.RadarApiAdapter = { version: 9, modoJsonTravado: MODO_JSON_TRAVADO,
     mapUrl: mapUrl, apiBase: API_BASE,
     timeoutMs: TIMEOUT_MS, cacheTtlMs: CACHE_TTL_MS,
     desde13Meses: desde13Meses, vendedorCampos: VENDEDOR_CAMPOS };
