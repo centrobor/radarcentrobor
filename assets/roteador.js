@@ -14,8 +14,11 @@
 
   var PADRAO = {
     ativo_desde: '2027-01-01T00:00:00-03:00',
-    primario: 'https://radarcentrobor-2-teste.onrender.com/',
-    contingencia: null,
+    primario: 'https://p01--radar--cnytdvv4b4dm.code.run/',
+    contingencia: 'https://radarcentrobor-2-teste-production.up.railway.app/',
+    hosts: ['https://p01--radar--cnytdvv4b4dm.code.run/',
+      'https://radarcentrobor-2-teste-production.up.railway.app/',
+      'https://radarcentrobor-2-teste.onrender.com/'],
     timeout_ms: 75000,
     mensagem: 'Abrindo o Radar…',
     aviso: { ativo: false, bloqueante: false, segundos: 4 }
@@ -185,7 +188,7 @@
       ? new Promise(function (r) {
           setTimeout(r, Math.max(0, aviso.segundos || 4) * 1000); })
       : Promise.resolve();
-    var timeout = cfg.timeout_ms || PADRAO.timeout_ms;
+    var timeout = Math.min(cfg.timeout_ms || PADRAO.timeout_ms, 12000);
 
     function tentar(base) {
       if (!base) return Promise.reject(new Error('sem destino'));
@@ -195,8 +198,28 @@
       return saude(base, timeout).then(function () { return base; });
     }
 
-    tentar(cfg.primario)
-      .catch(function () { return tentar(cfg.contingencia); })
+    /* Hosts em ordem (Northflank -> Railway -> Render), cache 5 min do
+       host bom; primario retestado em 2o plano p/ voltar sozinho. */
+    var hosts = (cfg.hosts && cfg.hosts.length) ? cfg.hosts
+      : [cfg.primario, cfg.contingencia].filter(Boolean);
+    var cacheHost = null;
+    try { var c = JSON.parse(localStorage.getItem('centrobor_host_radar') || 'null');
+      if (c && Date.now() - c.ts < 5 * 60 * 1000 &&
+          hosts.some(function (h) { return h.replace(/\/$/, '') === c.host; }))
+        cacheHost = c.host + '/';
+    } catch (e) { /* sem cache: testa na ordem */ }
+    function gravar(h) { try { localStorage.setItem('centrobor_host_radar',
+      JSON.stringify({ host: h.replace(/\/$/, ''), ts: Date.now() })); } catch (e) {} }
+    function sequencia(lista) {
+      return lista.reduce(function (p, h) {
+        return p.catch(function () { return tentar(h).then(function (b) { gravar(b); return b; }); });
+      }, Promise.reject(new Error('inicio')));
+    }
+    (cacheHost
+      ? (cacheHost !== hosts[0]
+          ? tentar(hosts[0]).then(function (b) { gravar(b); }).catch(function () {})
+          : Promise.resolve()).then(function () { return cacheHost; })
+      : sequencia(hosts))
       .then(function (base) {
         return esperaAviso.then(function () {
           location.replace(destino(base));
