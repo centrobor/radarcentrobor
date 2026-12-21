@@ -884,27 +884,25 @@
       var jaLocal = /\/dados\/[^/]+\.json($|\?)/i.test(urlString);
       var temLocal = LOCAL_DATASETS[mapped.dataset] ||
         mapped.dataset.indexOf('catalogo_') === 0;
-      if (jaLocal && temLocal) {
-        // URL local direta: mesma janela de 15 min, sem cache preso.
-        var direta = urlString.split('?')[0] + '?v=' + janelaCache();
-        return originalFetch(direta, { cache: 'no-cache' })
-          .then(function (resp) {
-            if (resp.ok) return resp;
-            return originalFetch(input, init);
-          })
-          .catch(function () { return originalFetch(input, init); });
-      }
+      // v9 (21/12/2026, Edu): dados/*.json NUNCA vem do cache — nem
+      // do navegador, nem do CDN do GitHub Pages. Sem isso, o Resumo
+      // mostrava o faturamento da rodada anterior ate um Ctrl+F5.
+      // cache:'no-store' + carimbo na URL furam os dois caches.
+      var bust = (urlString.indexOf('?') >= 0 ? '&' : '?') +
+        '_cb=' + Date.now();
       if (!jaLocal && BASE_DADOS && temLocal) {
-        var localUrl = BASE_DADOS + mapped.dataset + '.json?v=' +
-          janelaCache();
-        return originalFetch(localUrl, { cache: 'no-cache' })
+        var localUrl = BASE_DADOS + mapped.dataset + '.json?_cb=' +
+          Date.now();
+        return originalFetch(localUrl, { cache: 'no-store' })
           .then(function (resp) {
             if (resp.ok) return resp;
-            return originalFetch(input, init);
+            return originalFetch(urlString + bust, { cache: 'no-store' });
           })
-          .catch(function () { return originalFetch(input, init); });
+          .catch(function () {
+            return originalFetch(urlString + bust, { cache: 'no-store' });
+          });
       }
-      return originalFetch(input, init);
+      return originalFetch(urlString + bust, { cache: 'no-store' });
     }
     // Dataset gigante em página de vendedor: fallback JSON é o que
     // travava (>60s, ~92 MB). Sem API, [] + aviso — nunca o JSON.
